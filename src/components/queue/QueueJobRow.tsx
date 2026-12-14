@@ -5,6 +5,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Disc3,
+  Film,
   Loader2,
   RotateCcw,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import type { DownloadJob, JobStatus } from '@/types/kova';
 interface QueueJobRowProps {
   job: DownloadJob;
   onRetry: (jobId: string) => void;
+  onChangeVideo: (job: DownloadJob) => void;
 }
 
 const STATUS_LABELS: Record<JobStatus, string> = {
@@ -64,6 +66,7 @@ function formatDuration(seconds: number | undefined): string | null {
 export const QueueJobRow = memo(function QueueJobRow({
   job,
   onRetry,
+  onChangeVideo,
 }: QueueJobRowProps) {
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
 
@@ -126,8 +129,8 @@ export const QueueJobRow = memo(function QueueJobRow({
               </p>
             </div>
 
-            {/* Estado y botón individual de reintento */}
-            <div className="flex shrink-0 items-center gap-2">
+            {/* Estado y acciones individuales */}
+            <div className="flex flex-wrap shrink-0 items-center gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 rounded-xl border bg-[var(--bg-base)] px-2.5 py-1 font-mono text-[11px] ${getStatusClasses(job.status)}`}
               >
@@ -142,6 +145,21 @@ export const QueueJobRow = memo(function QueueJobRow({
                 )}
                 {STATUS_LABELS[job.status]}
               </span>
+
+              <button
+                type="button"
+                disabled={active}
+                onClick={() => onChangeVideo(job)}
+                title={
+                  active
+                    ? 'Espera a que termine esta pista para cambiar el vídeo'
+                    : 'Elegir otro vídeo de YouTube para esta pista'
+                }
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-base)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Film className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                <span>Cambiar vídeo</span>
+              </button>
 
               {job.status === 'error' && (
                 <button

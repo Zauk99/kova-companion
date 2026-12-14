@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type {
+  DownloadJob,
   QueueAction,
   QueueSnapshot,
   QueueStreamEvent,
 } from '@/types/kova';
+import { ChangeVideoModal } from '@/components/queue/ChangeVideoModal';
 import { CsvDropzone } from '@/components/queue/CsvDropzone';
 import { QueueControlsBar } from '@/components/queue/QueueControlsBar';
 import { QueueEmptyState } from '@/components/queue/QueueEmptyState';
@@ -32,6 +34,7 @@ export function QueueWorkspace() {
   const [isConnected, setIsConnected] = useState(false);
   const [pendingAction, setPendingAction] = useState<QueueAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [videoModalJobId, setVideoModalJobId] = useState<string | null>(null);
 
   useEffect(() => {
     const eventSource = new EventSource('/api/jobs/stream');
@@ -143,6 +146,19 @@ export function QueueWorkspace() {
     [dispatchQueueAction]
   );
 
+  const handleOpenChangeVideo = useCallback((job: DownloadJob): void => {
+    setVideoModalJobId(job.id);
+  }, []);
+
+  const handleCloseChangeVideo = useCallback((): void => {
+    setVideoModalJobId(null);
+  }, []);
+
+  const selectedJobForVideo =
+    videoModalJobId !== null
+      ? snapshot.jobs.find((item) => item.id === videoModalJobId) ?? null
+      : null;
+
   return (
     <div className="space-y-6">
       <CsvDropzone onImported={setSnapshot} />
@@ -182,13 +198,24 @@ export function QueueWorkspace() {
 
           <div className="space-y-2.5 [touch-action:pan-y]">
             {snapshot.jobs.map((job) => (
-              <QueueJobRow key={job.id} job={job} onRetry={handleRetryJob} />
+              <QueueJobRow
+                key={job.id}
+                job={job}
+                onRetry={handleRetryJob}
+                onChangeVideo={handleOpenChangeVideo}
+              />
             ))}
           </div>
         </section>
       ) : (
         <QueueEmptyState />
       )}
+
+      <ChangeVideoModal
+        job={selectedJobForVideo}
+        onClose={handleCloseChangeVideo}
+        onReplaced={setSnapshot}
+      />
     </div>
   );
 }

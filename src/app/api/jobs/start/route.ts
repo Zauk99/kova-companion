@@ -11,6 +11,7 @@ const VALID_ACTIONS = new Set<QueueAction>([
   'retry',
   'retry_all',
   'clear_completed',
+  'replace_video',
 ]);
 
 function isQueueAction(value: unknown): value is QueueAction {
@@ -36,13 +37,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const record = body as Record<string, unknown>;
-  const { action, jobId } = record;
+  const { action, jobId, youtubeUrl, youtubeTitle, youtubeThumbnailUrl } = record;
 
   if (!isQueueAction(action)) {
     return NextResponse.json(
       {
         error:
-          'Acción de cola no válida. Usa: start, pause, retry, retry_all o clear_completed.',
+          'Acción de cola no válida. Usa: start, pause, retry, retry_all, clear_completed o replace_video.',
       },
       { status: 400 }
     );
@@ -74,6 +75,30 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         break;
       case 'clear_completed':
         snapshot = manager.clearCompleted();
+        break;
+      case 'replace_video':
+        if (typeof jobId !== 'string' || jobId.trim().length === 0) {
+          return NextResponse.json(
+            { error: 'Debes indicar el identificador de la pista para cambiar el vídeo.' },
+            { status: 400 }
+          );
+        }
+        if (typeof youtubeUrl !== 'string' || youtubeUrl.trim().length === 0) {
+          return NextResponse.json(
+            { error: 'Debes proporcionar una URL válida de YouTube.' },
+            { status: 400 }
+          );
+        }
+        snapshot = await manager.replaceJobVideo({
+          jobId: jobId.trim(),
+          youtubeUrl: youtubeUrl.trim(),
+          youtubeTitle:
+            typeof youtubeTitle === 'string' ? youtubeTitle.trim() : undefined,
+          youtubeThumbnailUrl:
+            typeof youtubeThumbnailUrl === 'string'
+              ? youtubeThumbnailUrl.trim()
+              : undefined,
+        });
         break;
     }
 

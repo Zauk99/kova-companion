@@ -1,8 +1,13 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { CompanionSettings, TrackMetadata } from '@/types/kova';
+import type {
+  CompanionSettings,
+  TrackMetadata,
+  YoutubeCandidate,
+} from '@/types/kova';
 import { checkCookiesFileExists } from '@/lib/audio/binaries';
+import { extractYoutubeVideoId } from '@/lib/audio/id3';
 import {
   COOKIES_FILE_PATH,
   resolveSafeDownloadPath,
@@ -29,24 +34,54 @@ const TEMP_EXTENSIONS = [
   '.flac',
 ];
 
-export interface YoutubeCandidate {
-  id: string;
-  title: string;
-  url: string;
-  durationSec?: number;
-}
+export type { YoutubeCandidate };
 
 export interface DownloadTrackResult {
   absoluteMp3Path: string;
   relativeMp3Path: string;
 }
 
+interface RawYtDlpThumbnail {
+  url?: unknown;
+}
+
 interface RawYtDlpEntry {
   id?: unknown;
   title?: unknown;
+  channel?: unknown;
+  uploader?: unknown;
   webpage_url?: unknown;
   url?: unknown;
   duration?: unknown;
+  thumbnail?: unknown;
+  thumbnails?: unknown;
+}
+
+export function isValidYoutubeUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const isYoutubeHost =
+      host === 'youtu.be' ||
+      host.endsWith('.youtu.be') ||
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com');
+
+    if (!isYoutubeHost) {
+      return false;
+    }
+
+    return extractYoutubeVideoId(trimmed) !== null;
+  } catch {
+    return false;
+  }
 }
 
 async function resolveCookiesArgs(settings: CompanionSettings): Promise<string[]> {
@@ -89,6 +124,13 @@ function parseCandidateLine(line: string): YoutubeCandidate | null {
       return null;
     }
 
+    const channel =
+      typeof parsed.channel === 'string' && parsed.channel.trim().length > 0
+        ? parsed.channel.trim()
+        : typeof parsed.uploader === 'string' && parsed.uploader.trim().length > 0
+          ? parsed.uploader.trim()
+          : 'Canal de YouTube';
+
     const durationSec =
       typeof parsed.duration === 'number' &&
       Number.isFinite(parsed.duration) &&
@@ -96,11 +138,33 @@ function parseCandidateLine(line: string): YoutubeCandidate | null {
         ? parsed.duration
         : undefined;
 
+    let thumbnailUrl: string | undefined;
+    if (typeof parsed.thumbnail === 'string' && parsed.thumbnail.startsWith('http')) {
+      thumbnailUrl = parsed.thumbnail.trim();
+    } else if (Array.isArray(parsed.thumbnails)) {
+      const validThumbnails = (parsed.thumbnails as RawYtDlpThumbnail[]).filter(
+        (thumb): thumb is { url: string } =>
+          typeof thumb?.url === 'string' && thumb.url.startsWith('http')
+      );
+      if (validThumbnails.length > 0) {
+        thumbnailUrl = validThumbnails[validThumbnails.length - 1].url.trim();
+      }
+    }
+
+    if (!thumbnailUrl) {
+      const videoId = extractYoutubeVideoId(resolvedUrl) ?? (id.length >= 6 ? id : null);
+      if (videoId) {
+        thumbnailUrl = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+      }
+    }
+
     return {
       id: id || resolvedUrl,
       title,
+      channel,
       url: resolvedUrl,
       durationSec,
+      thumbnailUrl,
     };
   } catch {
     return null;
@@ -157,19 +221,20 @@ function formatYtDlpError(stderr: string, code: number | null): string {
 }
 
 /**
- * Busca hasta 5 candidatos en YouTube para una pista y elige el más cercano
- * dentro de la tolerancia de duración configurada (con fallback al primer válido).
+ * Devuelve hasta `limit` vídeos candidatos en YouTube (`ytsearch5:...`) para una pista.
  */
-export async function searchYoutubeTrack(
+export async function searchYoutubeCandidates(
   metadata: TrackMetadata,
-  settings: CompanionSettings
-): Promise<YoutubeCandidate> {
+  settings: CompanionSettings,
+  limit = 5
+): Promise<YoutubeCandidate[]> {
+  const safeLimit = Math.max(1, Math.min(10, Math.floor(limit)));
   const primaryArtist =
     metadata.albumArtist && metadata.albumArtist !== 'Artista desconocido'
       ? metadata.albumArtist
       : metadata.artist;
 
-  const searchQuery = `ytsearch5:${primaryArtist} ${metadata.title} audio`
+  const searchQuery = `ytsearch${safeLimit}:${primaryArtist} ${metadata.title} audio`
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -246,6 +311,19 @@ export async function searchYoutubeTrack(
     }
     throw new Error('No se encontraron resultados válidos en YouTube para esta pista.');
   }
+
+  return candidates.slice(0, safeLimit);
+}
+
+/**
+ * Busca hasta 5 candidatos en YouTube para una pista y elige el más cercano
+ * dentro de la tolerancia de duración configurada (con fallback al primer válido).
+ */
+export async function searchYoutubeTrack(
+  metadata: TrackMetadata,
+  settings: CompanionSettings
+): Promise<YoutubeCandidate> {
+  const candidates = await searchYoutubeCandidates(metadata, settings, 5);
 
   return selectBestCandidate(
     candidates,

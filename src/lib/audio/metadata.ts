@@ -1,14 +1,23 @@
-import type { TrackMetadata } from '@/types/kova';
+import type { DeezerCoverSuggestion, TrackMetadata } from '@/types/kova';
 
 const DEEZER_API_BASE = 'https://api.deezer.com';
 const DEEZER_TIMEOUT_MS = 8_000;
 
 interface DeezerAlbumPayload {
+  id?: unknown;
+  title?: unknown;
   cover_xl?: unknown;
   cover_big?: unknown;
 }
 
+interface DeezerArtistPayload {
+  name?: unknown;
+}
+
 interface DeezerTrackPayload {
+  id?: unknown;
+  title?: unknown;
+  artist?: DeezerArtistPayload;
   album?: DeezerAlbumPayload;
   error?: unknown;
 }
@@ -130,4 +139,70 @@ export async function resolveTrackCoverUrl(
       : metadata.artist;
 
   return fetchCoverByTextQuery(primaryArtist, metadata.title);
+}
+
+/**
+ * Busca hasta `limit` portadas cuadradas 1000x1000 px en Deezer para el selector del editor ID3.
+ */
+export async function searchDeezerCovers(
+  query: string,
+  limit = 6
+): Promise<DeezerCoverSuggestion[]> {
+  const cleaned = query.replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return [];
+  }
+
+  const maxResults = Math.max(1, Math.min(12, Math.floor(limit)));
+  const url = `${DEEZER_API_BASE}/search?q=${encodeURIComponent(cleaned)}&limit=18`;
+  const payload = await fetchJsonWithTimeout<DeezerSearchPayload>(url);
+
+  if (!payload || payload.error || !Array.isArray(payload.data)) {
+    return [];
+  }
+
+  const seenCovers = new Set<string>();
+  const suggestions: DeezerCoverSuggestion[] = [];
+
+  for (const item of payload.data) {
+    const coverUrl = extractValidCoverUrl(item);
+    if (!coverUrl || seenCovers.has(coverUrl)) {
+      continue;
+    }
+
+    seenCovers.add(coverUrl);
+
+    const trackTitle =
+      typeof item.title === 'string' && item.title.trim().length > 0
+        ? item.title.trim()
+        : 'Sin título';
+    const artistName =
+      typeof item.artist?.name === 'string' && item.artist.name.trim().length > 0
+        ? item.artist.name.trim()
+        : 'Artista desconocido';
+    const albumTitle =
+      typeof item.album?.title === 'string' && item.album.title.trim().length > 0
+        ? item.album.title.trim()
+        : trackTitle;
+    const rawId =
+      item.album?.id !== undefined
+        ? String(item.album.id)
+        : item.id !== undefined
+          ? String(item.id)
+          : coverUrl;
+
+    suggestions.push({
+      id: rawId,
+      title: trackTitle,
+      artist: artistName,
+      album: albumTitle,
+      coverUrl,
+    });
+
+    if (suggestions.length >= maxResults) {
+      break;
+    }
+  }
+
+  return suggestions;
 }

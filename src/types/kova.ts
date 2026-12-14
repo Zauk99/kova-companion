@@ -51,9 +51,19 @@ export interface DownloadJob {
   metadata: TrackMetadata;
   youtubeUrl?: string;
   youtubeTitle?: string;
+  youtubeThumbnailUrl?: string;
   outputRelativePath?: string; // Relativo a ./downloads
   actualDurationSec?: number; // Medido por ffprobe tras generar el MP3
   errorMessage?: string;
+}
+
+export interface YoutubeCandidate {
+  id: string;
+  title: string;
+  channel: string;
+  url: string;
+  durationSec?: number;
+  thumbnailUrl?: string;
 }
 
 export type QueueAction =
@@ -61,7 +71,56 @@ export type QueueAction =
   | 'pause'
   | 'retry'
   | 'retry_all'
-  | 'clear_completed';
+  | 'clear_completed'
+  | 'replace_video';
+
+export interface Mp3TagData {
+  title: string;
+  artist: string;
+  albumArtist: string;
+  album: string;
+  year: string;
+  trackNumber?: number;
+  genre: string;
+  coverDataUrl?: string;
+}
+
+export interface LibraryPlaylistSummary {
+  name: string;
+  trackCount: number;
+}
+
+export interface LibraryTrackItem {
+  relativePath: string;
+  fileName: string;
+  playlistName: string;
+  sizeBytes: number;
+  updatedAt: string;
+  tags: Mp3TagData;
+}
+
+export interface DeezerCoverSuggestion {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string;
+}
+
+export interface LibraryTagsUpdateRequest {
+  relativePaths: string[];
+  tags: {
+    title?: string;
+    artist?: string;
+    albumArtist?: string;
+    album?: string;
+    year?: string;
+    trackNumber?: number | null;
+    genre?: string;
+    coverDataUrl?: string;
+    coverUrl?: string;
+  };
+}
 
 export interface QueueSummary {
   total: number;

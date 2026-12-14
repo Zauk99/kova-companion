@@ -8,8 +8,13 @@ import type {
   QueueSummary,
   TrackMetadata,
 } from '@/types/kova';
+import { writeTrackId3Tags } from '@/lib/audio/id3';
 import { resolveTrackCoverUrl } from '@/lib/audio/metadata';
-import { downloadTrackAsMp3, searchYoutubeTrack } from '@/lib/audio/ytdlp';
+import {
+  downloadTrackAsMp3,
+  isValidYoutubeUrl,
+  searchYoutubeTrack,
+} from '@/lib/audio/ytdlp';
 import { DEFAULT_SETTINGS, readSettings } from '@/lib/settings';
 
 export type QueueListener = (event: QueueStreamEvent) => void;
@@ -51,6 +56,12 @@ export class JobManager {
   private currentSettings: CompanionSettings = { ...DEFAULT_SETTINGS };
   private listeners = new Set<QueueListener>();
   private pendingDelays = new Set<PendingDelay>();
+  private manualYoutubeJobIds = new Set<string>();
+
+  public getJobById(jobId: string): DownloadJob | null {
+    const found = this.jobs.find((job) => job.id === jobId);
+    return found ? cloneJob(found) : null;
+  }
 
   public subscribe(listener: QueueListener): () => void {
     this.listeners.add(listener);
@@ -187,6 +198,48 @@ export class JobManager {
     target.errorMessage = undefined;
     target.youtubeUrl = undefined;
     target.youtubeTitle = undefined;
+    target.youtubeThumbnailUrl = undefined;
+    this.manualYoutubeJobIds.delete(target.id);
+
+    this.emitJobUpdated(target);
+    return this.start();
+  }
+
+  /**
+   * Reemplaza el vídeo de YouTube asociado a una pista (desde la lista de candidatos o URL pegada),
+   * re-descarga el MP3 320k sustituyendo el anterior y vuelve a aplicar el etiquetado ID3v2.3.
+   */
+  public async replaceJobVideo(options: {
+    jobId: string;
+    youtubeUrl: string;
+    youtubeTitle?: string;
+    youtubeThumbnailUrl?: string;
+  }): Promise<QueueSnapshot> {
+    const target = this.jobs.find((job) => job.id === options.jobId);
+    if (!target) {
+      throw new Error('No se encontró la pista solicitada en la cola.');
+    }
+
+    if (ACTIVE_STATUSES.has(target.status)) {
+      throw new Error(
+        'Esta pista se está procesando ahora mismo. Espera a que termine antes de cambiar el vídeo.'
+      );
+    }
+
+    const cleanUrl = options.youtubeUrl.trim();
+    if (!isValidYoutubeUrl(cleanUrl)) {
+      throw new Error(
+        'La URL proporcionada no parece ser un vídeo válido de YouTube.'
+      );
+    }
+
+    target.status = 'queued';
+    target.progress = 0;
+    target.errorMessage = undefined;
+    target.youtubeUrl = cleanUrl;
+    target.youtubeTitle = options.youtubeTitle?.trim() || undefined;
+    target.youtubeThumbnailUrl = options.youtubeThumbnailUrl?.trim() || undefined;
+    this.manualYoutubeJobIds.add(target.id);
 
     this.emitJobUpdated(target);
     return this.start();
@@ -204,6 +257,8 @@ export class JobManager {
         job.errorMessage = undefined;
         job.youtubeUrl = undefined;
         job.youtubeTitle = undefined;
+        job.youtubeThumbnailUrl = undefined;
+        this.manualYoutubeJobIds.delete(job.id);
         resetCount += 1;
       }
     }
@@ -305,14 +360,25 @@ export class JobManager {
         job.metadata.coverUrl = coverUrl;
       }
 
-      // 2. Búsqueda del mejor candidato en YouTube dentro de la tolerancia de duración
-      job.status = 'searching_youtube';
-      job.progress = 15;
-      this.emitJobUpdated(job);
+      // 2. Búsqueda del mejor candidato en YouTube (o uso directo si el usuario eligió vídeo)
+      const useManualYoutubeUrl =
+        this.manualYoutubeJobIds.has(job.id) && Boolean(job.youtubeUrl);
+      this.manualYoutubeJobIds.delete(job.id);
 
-      const candidate = await searchYoutubeTrack(job.metadata, settings);
-      job.youtubeUrl = candidate.url;
-      job.youtubeTitle = candidate.title;
+      let targetVideoUrl: string;
+      if (useManualYoutubeUrl && job.youtubeUrl) {
+        targetVideoUrl = job.youtubeUrl;
+      } else {
+        job.status = 'searching_youtube';
+        job.progress = 15;
+        this.emitJobUpdated(job);
+
+        const candidate = await searchYoutubeTrack(job.metadata, settings);
+        targetVideoUrl = candidate.url;
+        job.youtubeUrl = candidate.url;
+        job.youtubeTitle = candidate.title;
+        job.youtubeThumbnailUrl = candidate.thumbnailUrl;
+      }
 
       // 3. Descarga y conversión a MP3 320 kbps sin normalizar
       job.status = 'downloading';
@@ -320,13 +386,13 @@ export class JobManager {
       this.emitJobUpdated(job);
 
       const downloadResult = await downloadTrackAsMp3({
-        videoUrl: candidate.url,
+        videoUrl: targetVideoUrl,
         playlistName: job.playlistName,
         metadata: job.metadata,
         settings,
         onProgress: (downloadPercent) => {
-          // Mapea el 0..100% de yt-dlp al rango 20..95% del trabajo
-          const mapped = Math.min(95, 20 + Math.round((downloadPercent / 100) * 75));
+          // Mapea el 0..100% de yt-dlp al rango 20..92% del trabajo
+          const mapped = Math.min(92, 20 + Math.round((downloadPercent / 100) * 72));
           if (mapped !== job.progress) {
             job.progress = mapped;
             this.emitJobUpdated(job);
@@ -336,7 +402,7 @@ export class JobManager {
 
       job.outputRelativePath = downloadResult.relativeMp3Path;
 
-      // 4. Punto de extensión limpio para Fase 2 (tagging ID3v2.3 + ffprobe)
+      // 4. Etiquetado ID3v2.3 sin recodificar + carátula 1:1 (Deezer o recorte ffmpeg)
       await this.runPostDownloadStage(job, downloadResult.absoluteMp3Path);
 
       job.status = 'completed';
@@ -356,15 +422,21 @@ export class JobManager {
   }
 
   /**
-   * Hook reservado para Fase 2: aquí se integrará el estado `tagging`
-   * (incrustación ID3v2.3 con `node-id3`, recorte 1:1 y lectura de duración con `ffprobe`).
+   * Fase 2: incrusta metadatos ID3v2.3 y carátula cuadrada 1:1 (Deezer o recorte ffmpeg)
+   * sin recodificar el audio.
    */
   private async runPostDownloadStage(
-    _job: DownloadJob,
-    _absoluteMp3Path: string
+    job: DownloadJob,
+    absoluteMp3Path: string
   ): Promise<void> {
-    void _job;
-    void _absoluteMp3Path;
+    job.status = 'tagging';
+    job.progress = 96;
+    this.emitJobUpdated(job);
+
+    await writeTrackId3Tags(absoluteMp3Path, job.metadata, {
+      youtubeUrl: job.youtubeUrl,
+      youtubeThumbnailUrl: job.youtubeThumbnailUrl,
+    });
   }
 
   private waitInterruptibleDelay(ms: number): Promise<boolean> {
