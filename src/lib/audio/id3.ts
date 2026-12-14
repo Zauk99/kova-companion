@@ -443,14 +443,26 @@ export async function writeTrackId3Tags(
  * Lee los metadatos ID3v2.3 actuales de un archivo MP3 dentro de `./downloads`,
  * devolviendo la carátula incrustada en formato DataURL si existe.
  */
-export async function readMp3Tags(absolutePath: string): Promise<Mp3TagData> {
+export async function readMp3Tags(
+  absolutePath: string,
+  options?: { includeCover?: boolean }
+): Promise<Mp3TagData> {
   const safePath = resolveSafeDownloadPath(absolutePath);
   const fallbackTitle = path.basename(safePath, path.extname(safePath));
+  const includeCover = options?.includeCover ?? true;
 
-  const tags = await NodeID3.Promise.read(safePath);
+  const tags = await NodeID3.Promise.read(
+    safePath,
+    includeCover ? undefined : { exclude: ['APIC'] }
+  );
 
   let coverDataUrl: string | undefined;
-  if (tags.image && typeof tags.image === 'object' && Buffer.isBuffer(tags.image.imageBuffer)) {
+  if (
+    includeCover &&
+    tags.image &&
+    typeof tags.image === 'object' &&
+    Buffer.isBuffer(tags.image.imageBuffer)
+  ) {
     const detectedMime =
       detectImageMime(tags.image.imageBuffer, tags.image.mime) ?? 'image/jpeg';
     const base64 = tags.image.imageBuffer.toString('base64');

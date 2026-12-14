@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   DownloadJob,
   QueueAction,
@@ -8,10 +8,15 @@ import type {
   QueueStreamEvent,
 } from '@/types/kova';
 import { ChangeVideoModal } from '@/components/queue/ChangeVideoModal';
+import {
+  CompletedPlaylistsShareBar,
+  type CompletedPlaylistEntry,
+} from '@/components/queue/CompletedPlaylistsShareBar';
 import { CsvDropzone } from '@/components/queue/CsvDropzone';
 import { QueueControlsBar } from '@/components/queue/QueueControlsBar';
 import { QueueEmptyState } from '@/components/queue/QueueEmptyState';
 import { QueueJobRow } from '@/components/queue/QueueJobRow';
+import { QrShareModal, type QrShareTarget } from '@/components/share/QrShareModal';
 
 const EMPTY_SNAPSHOT: QueueSnapshot = {
   isRunning: false,
@@ -35,6 +40,7 @@ export function QueueWorkspace() {
   const [pendingAction, setPendingAction] = useState<QueueAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [videoModalJobId, setVideoModalJobId] = useState<string | null>(null);
+  const [shareTarget, setShareTarget] = useState<QrShareTarget | null>(null);
 
   useEffect(() => {
     const eventSource = new EventSource('/api/jobs/stream');
@@ -159,6 +165,26 @@ export function QueueWorkspace() {
       ? snapshot.jobs.find((item) => item.id === videoModalJobId) ?? null
       : null;
 
+  const completedPlaylists = useMemo<CompletedPlaylistEntry[]>(() => {
+    const grouped = new Map<string, CompletedPlaylistEntry>();
+    for (const job of snapshot.jobs) {
+      if (job.status !== 'completed' || !job.outputRelativePath) continue;
+      const folder = job.outputRelativePath.split('/')[0]?.trim();
+      if (!folder) continue;
+      const existing = grouped.get(folder);
+      if (existing) {
+        existing.completedCount += 1;
+      } else {
+        grouped.set(folder, {
+          playlistFolder: folder,
+          playlistName: job.playlistName || folder,
+          completedCount: 1,
+        });
+      }
+    }
+    return [...grouped.values()];
+  }, [snapshot.jobs]);
+
   return (
     <div className="space-y-6">
       <CsvDropzone onImported={setSnapshot} />
@@ -170,6 +196,11 @@ export function QueueWorkspace() {
         pendingAction={pendingAction}
         summary={snapshot.summary}
         onAction={handleControlAction}
+      />
+
+      <CompletedPlaylistsShareBar
+        playlists={completedPlaylists}
+        onOpenShare={setShareTarget}
       />
 
       {actionError && (
@@ -215,6 +246,11 @@ export function QueueWorkspace() {
         job={selectedJobForVideo}
         onClose={handleCloseChangeVideo}
         onReplaced={setSnapshot}
+      />
+
+      <QrShareModal
+        target={shareTarget}
+        onClose={() => setShareTarget(null)}
       />
     </div>
   );

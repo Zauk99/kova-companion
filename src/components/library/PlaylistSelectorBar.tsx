@@ -1,23 +1,27 @@
 'use client';
 
 import Link from 'next/link';
-import { FolderOpen, ListMusic, RefreshCw } from 'lucide-react';
+import { FolderOpen, ListMusic, QrCode, RefreshCw } from 'lucide-react';
 import type { LibraryPlaylistSummary } from '@/types/kova';
 
 interface PlaylistSelectorBarProps {
   playlists: LibraryPlaylistSummary[];
   selectedPlaylist: string | null;
+  canShareSelected: boolean;
   isLoading: boolean;
   onSelectPlaylist: (playlistName: string) => void;
   onRefresh: () => void;
+  onOpenShare: () => void;
 }
 
 export function PlaylistSelectorBar({
   playlists,
   selectedPlaylist,
+  canShareSelected,
   isLoading,
   onSelectPlaylist,
   onRefresh,
+  onOpenShare,
 }: PlaylistSelectorBarProps) {
   return (
     <section
@@ -39,18 +43,32 @@ export function PlaylistSelectorBar({
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={isLoading}
-          onClick={onRefresh}
-          className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}
-            aria-hidden="true"
-          />
-          <span>Actualizar lista</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedPlaylist && (
+            <button
+              type="button"
+              disabled={!canShareSelected || isLoading}
+              onClick={onOpenShare}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-[var(--accent-foreground)] transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              <span>Enviar al móvil (QR)</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={onRefresh}
+            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}
+              aria-hidden="true"
+            />
+            <span>Actualizar lista</span>
+          </button>
+        </div>
       </div>
 
       {playlists.length === 0 ? (

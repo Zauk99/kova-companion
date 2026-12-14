@@ -10,6 +10,7 @@ import type {
 } from '@/types/kova';
 import { writeTrackId3Tags } from '@/lib/audio/id3';
 import { resolveTrackCoverUrl } from '@/lib/audio/metadata';
+import { probeAudioDurationSec } from '@/lib/audio/probe';
 import {
   downloadTrackAsMp3,
   isValidYoutubeUrl,
@@ -437,6 +438,11 @@ export class JobManager {
       youtubeUrl: job.youtubeUrl,
       youtubeThumbnailUrl: job.youtubeThumbnailUrl,
     });
+
+    const measuredDuration = await probeAudioDurationSec(absoluteMp3Path);
+    if (measuredDuration > 0) {
+      job.actualDurationSec = measuredDuration;
+    }
   }
 
   private waitInterruptibleDelay(ms: number): Promise<boolean> {

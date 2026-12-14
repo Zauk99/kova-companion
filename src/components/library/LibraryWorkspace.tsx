@@ -6,6 +6,7 @@ import type { LibraryPlaylistSummary, LibraryTrackItem } from '@/types/kova';
 import { LibraryTrackList } from '@/components/library/LibraryTrackList';
 import { PlaylistSelectorBar } from '@/components/library/PlaylistSelectorBar';
 import { TagEditorPanel } from '@/components/library/TagEditorPanel';
+import { QrShareModal, type QrShareTarget } from '@/components/share/QrShareModal';
 
 interface LibraryApiResponse {
   playlists?: LibraryPlaylistSummary[];
@@ -24,6 +25,7 @@ export function LibraryWorkspace() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [mobileEditorOpen, setMobileEditorOpen] = useState(false);
+  const [shareTarget, setShareTarget] = useState<QrShareTarget | null>(null);
 
   const loadPlaylistTracks = useCallback(async (playlistName: string): Promise<void> => {
     setIsLoadingTracks(true);
@@ -220,9 +222,18 @@ export function LibraryWorkspace() {
       <PlaylistSelectorBar
         playlists={playlists}
         selectedPlaylist={selectedPlaylist}
+        canShareSelected={Boolean(selectedPlaylist) && tracks.length > 0}
         isLoading={isLoadingPlaylists || isLoadingTracks}
         onSelectPlaylist={(name) => void loadPlaylistTracks(name)}
         onRefresh={() => void loadLibrary(selectedPlaylist)}
+        onOpenShare={() => {
+          if (selectedPlaylist && tracks.length > 0) {
+            setShareTarget({
+              playlistFolder: selectedPlaylist,
+              playlistName: selectedPlaylist,
+            });
+          }
+        }}
       />
 
       {loadError && (
@@ -284,6 +295,10 @@ export function LibraryWorkspace() {
           </div>
         </div>
       )}
+      <QrShareModal
+        target={shareTarget}
+        onClose={() => setShareTarget(null)}
+      />
     </div>
   );
 }

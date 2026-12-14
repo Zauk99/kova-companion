@@ -35,6 +35,17 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const isShareRoute = pathname === '/share' || pathname.startsWith('/share/');
+
+  if (isShareRoute) {
+    return (
+      <div className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--bg-base)]">
+        <main className="scroll-area flex-1 overflow-y-auto px-4 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          <div className="mx-auto w-full max-w-md">{children}</div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--bg-base)] md:flex-row">

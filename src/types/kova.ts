@@ -178,3 +178,36 @@ export interface KovaBackupExport {
   favorites: [];
   playlists: KovaPlaylistExport[];
 }
+
+export interface LocalNetworkIpInfo {
+  address: string;
+  interfaceName: string;
+  isVirtual: boolean;
+}
+
+export interface ShareSessionInfo {
+  token: string;
+  playlistFolder: string;
+  playlistName: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface CreateShareSessionResponse {
+  token: string;
+  expiresAt: number;
+  ips: string[];
+  ipDetails: LocalNetworkIpInfo[];
+  port: number;
+  trackCount: number;
+  totalSizeBytes: number;
+  playlistFolder: string;
+  playlistName: string;
+}
+
+export interface ShareTrackSummary {
+  fileName: string;
+  title: string;
+  artist: string;
+  sizeBytes: number;
+}
