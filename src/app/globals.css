@@ -34,6 +34,12 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans), system-ui, sans-serif;
   color-scheme: dark;
+  overscroll-behavior-y: none;
+}
+
+.queue-row-optimized {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
 }
 
 .font-display {

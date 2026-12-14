@@ -56,6 +56,46 @@ export interface DownloadJob {
   errorMessage?: string;
 }
 
+export type QueueAction =
+  | 'start'
+  | 'pause'
+  | 'retry'
+  | 'retry_all'
+  | 'clear_completed';
+
+export interface QueueSummary {
+  total: number;
+  queued: number;
+  active: number;
+  completed: number;
+  error: number;
+  paused: number;
+}
+
+export interface QueueSnapshot {
+  isRunning: boolean;
+  isPaused: boolean;
+  activeCount: number;
+  summary: QueueSummary;
+  jobs: DownloadJob[];
+  updatedAt: string;
+}
+
+export type QueueStreamEvent =
+  | {
+      type: 'snapshot';
+      snapshot: QueueSnapshot;
+    }
+  | {
+      type: 'job_updated';
+      job: DownloadJob;
+      isRunning: boolean;
+      isPaused: boolean;
+      activeCount: number;
+      summary: QueueSummary;
+      updatedAt: string;
+    };
+
 // Esquema exacto compatible con el importador de Kova
 export interface KovaTrackExport {
   id: string;
