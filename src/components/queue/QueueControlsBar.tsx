@@ -21,7 +21,8 @@ export function QueueControlsBar({
   onAction,
 }: QueueControlsBarProps) {
   const hasStartableJobs = summary.queued > 0 || summary.paused > 0;
-  const globalRatio = summary.total > 0 ? summary.completed / summary.total : 0;
+  const resolvedCount = summary.completed + summary.skipped;
+  const globalRatio = summary.total > 0 ? resolvedCount / summary.total : 0;
   const clampedRatio = Math.max(0, Math.min(1, globalRatio));
 
   return (
@@ -96,11 +97,16 @@ export function QueueControlsBar({
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 py-2">
             <span className="font-mono text-xs uppercase tracking-[0.1em] text-[var(--text-secondary)]">
-              Completadas{' '}
+              Listas{' '}
             </span>
             <span className="font-mono text-sm font-medium text-[var(--text-primary)]">
-              {summary.completed} / {summary.total}
+              {resolvedCount} / {summary.total}
             </span>
+            {summary.skipped > 0 && (
+              <span className="ml-2 font-mono text-[11px] text-[var(--text-secondary)]">
+                ({summary.skipped} omit.)
+              </span>
+            )}
           </div>
         </div>
       </div>

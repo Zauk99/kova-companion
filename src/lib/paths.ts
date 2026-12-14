@@ -4,6 +4,10 @@ export const PROJECT_ROOT = path.resolve(/* turbopackIgnore: true */ process.cwd
 export const DOWNLOADS_ROOT = path.resolve(/* turbopackIgnore: true */ PROJECT_ROOT, 'downloads');
 export const DATA_ROOT = path.resolve(/* turbopackIgnore: true */ PROJECT_ROOT, 'data');
 export const SETTINGS_FILE_PATH = path.resolve(/* turbopackIgnore: true */ DATA_ROOT, 'settings.json');
+export const LIBRARY_INDEX_FILE_PATH = path.resolve(
+  /* turbopackIgnore: true */ DATA_ROOT,
+  'library-index.json'
+);
 export const COOKIES_FILE_PATH = path.resolve(/* turbopackIgnore: true */ PROJECT_ROOT, 'cookies.txt');
 
 const WINDOWS_RESERVED_NAMES = new Set([

@@ -15,6 +15,11 @@ import {
 import { CsvDropzone } from '@/components/queue/CsvDropzone';
 import { QueueControlsBar } from '@/components/queue/QueueControlsBar';
 import { QueueEmptyState } from '@/components/queue/QueueEmptyState';
+import {
+  QueueFilterTabs,
+  type QueueFilterCounts,
+  type QueueFilterKey,
+} from '@/components/queue/QueueFilterTabs';
 import { QueueJobRow } from '@/components/queue/QueueJobRow';
 import { QrShareModal, type QrShareTarget } from '@/components/share/QrShareModal';
 
@@ -27,12 +32,28 @@ const EMPTY_SNAPSHOT: QueueSnapshot = {
     queued: 0,
     active: 0,
     completed: 0,
+    skipped: 0,
     error: 0,
     paused: 0,
   },
   jobs: [],
   updatedAt: '',
 };
+
+function isNewJob(job: DownloadJob): boolean {
+  return job.status !== 'skipped' && job.isNewInBatch !== false;
+}
+
+function isPendingJob(job: DownloadJob): boolean {
+  return (
+    job.status === 'queued' ||
+    job.status === 'paused' ||
+    job.status === 'resolving_metadata' ||
+    job.status === 'searching_youtube' ||
+    job.status === 'downloading' ||
+    job.status === 'tagging'
+  );
+}
 
 export function QueueWorkspace() {
   const [snapshot, setSnapshot] = useState<QueueSnapshot>(EMPTY_SNAPSHOT);
@@ -41,6 +62,7 @@ export function QueueWorkspace() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [videoModalJobId, setVideoModalJobId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<QrShareTarget | null>(null);
+  const [activeFilter, setActiveFilter] = useState<QueueFilterKey>('all');
 
   useEffect(() => {
     const eventSource = new EventSource('/api/jobs/stream');
@@ -84,14 +106,8 @@ export function QueueWorkspace() {
       }
     };
 
-    eventSource.onopen = () => {
-      setIsConnected(true);
-    };
-
-    eventSource.onerror = () => {
-      setIsConnected(false);
-    };
-
+    eventSource.onopen = () => setIsConnected(true);
+    eventSource.onerror = () => setIsConnected(false);
     eventSource.addEventListener('snapshot', handleSnapshot as EventListener);
     eventSource.addEventListener('job_updated', handleJobUpdated as EventListener);
 
@@ -145,6 +161,13 @@ export function QueueWorkspace() {
     [dispatchQueueAction]
   );
 
+  const handleForceRedownload = useCallback(
+    (jobId: string): void => {
+      void dispatchQueueAction('force_redownload', jobId);
+    },
+    [dispatchQueueAction]
+  );
+
   const handleControlAction = useCallback(
     (action: QueueAction): void => {
       void dispatchQueueAction(action);
@@ -165,23 +188,83 @@ export function QueueWorkspace() {
       ? snapshot.jobs.find((item) => item.id === videoModalJobId) ?? null
       : null;
 
+  const filterCounts = useMemo<QueueFilterCounts>(() => {
+    let newCount = 0;
+    let skippedCount = 0;
+    let errorCount = 0;
+    for (const job of snapshot.jobs) {
+      if (isNewJob(job)) newCount += 1;
+      if (job.status === 'skipped') skippedCount += 1;
+      if (job.status === 'error') errorCount += 1;
+    }
+    return {
+      all: snapshot.jobs.length,
+      new: newCount,
+      skipped: skippedCount,
+      error: errorCount,
+    };
+  }, [snapshot.jobs]);
+
+  const filteredJobs = useMemo(() => {
+    switch (activeFilter) {
+      case 'new':
+        return snapshot.jobs.filter(isNewJob);
+      case 'skipped':
+        return snapshot.jobs.filter((job) => job.status === 'skipped');
+      case 'error':
+        return snapshot.jobs.filter((job) => job.status === 'error');
+      default:
+        return snapshot.jobs;
+    }
+  }, [snapshot.jobs, activeFilter]);
+
   const completedPlaylists = useMemo<CompletedPlaylistEntry[]>(() => {
     const grouped = new Map<string, CompletedPlaylistEntry>();
+    const pendingByPlaylistName = new Set<string>();
+
     for (const job of snapshot.jobs) {
-      if (job.status !== 'completed' || !job.outputRelativePath) continue;
-      const folder = job.outputRelativePath.split('/')[0]?.trim();
-      if (!folder) continue;
-      const existing = grouped.get(folder);
-      if (existing) {
-        existing.completedCount += 1;
-      } else {
-        grouped.set(folder, {
-          playlistFolder: folder,
-          playlistName: job.playlistName || folder,
-          completedCount: 1,
-        });
+      if (isPendingJob(job)) {
+        pendingByPlaylistName.add(job.playlistName.trim().toLowerCase());
       }
     }
+
+    for (const job of snapshot.jobs) {
+      if (
+        (job.status !== 'completed' && job.status !== 'skipped') ||
+        !job.outputRelativePath
+      ) {
+        continue;
+      }
+      const parts = job.outputRelativePath.split('/');
+      const folder = parts[0]?.trim();
+      const fileName = parts[parts.length - 1]?.trim();
+      if (!folder || !fileName) continue;
+
+      let entry = grouped.get(folder);
+      if (!entry) {
+        entry = {
+          playlistFolder: folder,
+          playlistName: job.playlistName || folder,
+          completedCount: 0,
+          skippedCount: 0,
+          newBatchFiles: [],
+          hasPendingJobs:
+            pendingByPlaylistName.has((job.playlistName || folder).trim().toLowerCase()) ||
+            pendingByPlaylistName.has(folder.toLowerCase()),
+        };
+        grouped.set(folder, entry);
+      }
+
+      if (job.status === 'completed') {
+        entry.completedCount += 1;
+        if (job.isNewInBatch && !entry.newBatchFiles.includes(fileName)) {
+          entry.newBatchFiles.push(fileName);
+        }
+      } else if (job.status === 'skipped') {
+        entry.skippedCount += 1;
+      }
+    }
+
     return [...grouped.values()];
   }, [snapshot.jobs]);
 
@@ -214,29 +297,43 @@ export function QueueWorkspace() {
 
       {snapshot.jobs.length > 0 ? (
         <section aria-labelledby="active-queue-title" className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2
-              id="active-queue-title"
-              className="font-mono text-xs uppercase tracking-[0.14em] text-[var(--text-secondary)]"
-            >
-              Pistas en cola
-            </h2>
-            <span className="font-mono text-xs text-[var(--text-secondary)]">
-              {snapshot.jobs.length}{' '}
-              {snapshot.jobs.length === 1 ? 'pista' : 'pistas'}
-            </span>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <h2
+                id="active-queue-title"
+                className="font-mono text-xs uppercase tracking-[0.14em] text-[var(--text-secondary)]"
+              >
+                Pistas en cola
+              </h2>
+              <span className="font-mono text-xs text-[var(--text-secondary)]">
+                {filteredJobs.length} de {snapshot.jobs.length}
+              </span>
+            </div>
+
+            <QueueFilterTabs
+              activeFilter={activeFilter}
+              counts={filterCounts}
+              onChangeFilter={setActiveFilter}
+            />
           </div>
 
-          <div className="space-y-2.5 [touch-action:pan-y]">
-            {snapshot.jobs.map((job) => (
-              <QueueJobRow
-                key={job.id}
-                job={job}
-                onRetry={handleRetryJob}
-                onChangeVideo={handleOpenChangeVideo}
-              />
-            ))}
-          </div>
+          {filteredJobs.length > 0 ? (
+            <div className="space-y-2.5 [touch-action:pan-y]">
+              {filteredJobs.map((job) => (
+                <QueueJobRow
+                  key={job.id}
+                  job={job}
+                  onRetry={handleRetryJob}
+                  onForceRedownload={handleForceRedownload}
+                  onChangeVideo={handleOpenChangeVideo}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center text-xs text-[var(--text-secondary)]">
+              No hay pistas que coincidan con el filtro seleccionado.
+            </div>
+          )}
         </section>
       ) : (
         <QueueEmptyState />

@@ -177,6 +177,21 @@ export async function GET(
         );
       }
 
+      if (session.exportMode === 'incremental' && session.includedFiles) {
+        const allowedNames = new Set(
+          session.includedFiles.map((name) => name.toLowerCase())
+        );
+        if (!allowedNames.has(requestedFile.toLowerCase())) {
+          return NextResponse.json(
+            {
+              error:
+                'Acceso denegado: este archivo no forma parte del pack incremental activo.',
+            },
+            { status: 403, headers: { 'Cache-Control': 'no-store' } }
+          );
+        }
+      }
+
       const fileStat = await fs.stat(targetPath).catch(() => null);
       if (!fileStat || !fileStat.isFile()) {
         return NextResponse.json(
@@ -207,13 +222,39 @@ export async function GET(
       );
     }
 
-    // Genera el JSON de Kova en memoria antes de abrir el stream ZIP
+    // Regla crítica: el JSON de Kova SIEMPRE incluye el 100 % de las pistas de la carpeta
+    // para que Kova actualice la playlist completa sin perder canciones anteriores.
     const backup = await buildKovaBackupExport({
       playlistFolder: cleanFolderName,
       playlistName: session.playlistName,
     });
     const jsonFileName = buildSanitizedPlaylistFileName(session.playlistName, 'json');
-    const zipFileName = buildSanitizedPlaylistFileName(session.playlistName, 'zip');
+    const isIncremental =
+      session.exportMode === 'incremental' &&
+      Array.isArray(session.includedFiles) &&
+      session.includedFiles.length > 0;
+
+    let filesToPack = files;
+    if (isIncremental && session.includedFiles) {
+      const allowedNames = new Set(
+        session.includedFiles.map((name) => name.toLowerCase())
+      );
+      filesToPack = files.filter((file) =>
+        allowedNames.has(file.fileName.toLowerCase())
+      );
+
+      if (filesToPack.length === 0) {
+        return NextResponse.json(
+          { error: 'Las pistas del pack incremental ya no están disponibles en disco.' },
+          { status: 404, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+    }
+
+    const zipFileName = buildSanitizedPlaylistFileName(
+      isIncremental ? `${session.playlistName} (nuevas)` : session.playlistName,
+      'zip'
+    );
     const jsonBuffer = Buffer.from(`${JSON.stringify(backup, null, 2)}\n`, 'utf8');
 
     const passThrough = new PassThrough();
@@ -233,7 +274,7 @@ export async function GET(
 
     archive.pipe(passThrough);
 
-    for (const file of files) {
+    for (const file of filesToPack) {
       archive.file(file.absolutePath, { name: file.fileName });
     }
     archive.append(jsonBuffer, { name: jsonFileName });

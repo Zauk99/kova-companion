@@ -7,6 +7,7 @@ import {
   resolveUserCoverImage,
   updateMp3Tags,
 } from '@/lib/audio/id3';
+import { upsertLibraryIndexEntries } from '@/lib/library/scanner';
 import {
   resolveSafeDownloadPath,
   toRelativeDownloadPath,
@@ -171,6 +172,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         tags: updatedTags,
       });
     }
+
+    await upsertLibraryIndexEntries(resolvedTargets).catch(() => undefined);
 
     return NextResponse.json(
       {

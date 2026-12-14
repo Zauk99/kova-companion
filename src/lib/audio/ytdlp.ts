@@ -332,7 +332,7 @@ export async function searchYoutubeTrack(
   );
 }
 
-function buildSafeBaseFileName(metadata: TrackMetadata): string {
+export function buildSafeBaseFileName(metadata: TrackMetadata): string {
   const trackPrefix = String(metadata.trackNumber ?? 1).padStart(2, '0');
   const safeArtist = sanitizeWindowsName(metadata.artist, 'Artista');
   const safeTitle = sanitizeWindowsName(metadata.title, 'Pista');

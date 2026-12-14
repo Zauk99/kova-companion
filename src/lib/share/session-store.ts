@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
-import type { LocalNetworkIpInfo, ShareSessionInfo } from '@/types/kova';
+import type {
+  LocalNetworkIpInfo,
+  ShareExportMode,
+  ShareSessionInfo,
+} from '@/types/kova';
 
 export const SHARE_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutos
 const MAX_EXPIRED_HISTORY = 200;
@@ -122,9 +126,19 @@ export class ShareSessionStore {
     }
   }
 
+  private cloneSession(session: ShareSessionInfo): ShareSessionInfo {
+    return {
+      ...session,
+      includedFiles: session.includedFiles ? [...session.includedFiles] : undefined,
+    };
+  }
+
   public createSession(options: {
     playlistFolder: string;
     playlistName?: string;
+    exportMode?: ShareExportMode;
+    includedFiles?: string[];
+    totalPlaylistTracks: number;
     ttlMs?: number;
   }): ShareSessionInfo {
     const now = Date.now();
@@ -132,16 +146,24 @@ export class ShareSessionStore {
 
     const token = crypto.randomBytes(18).toString('base64url');
     const ttl = Math.max(60_000, options.ttlMs ?? SHARE_SESSION_TTL_MS);
+    const exportMode: ShareExportMode =
+      options.exportMode === 'incremental' ? 'incremental' : 'full';
     const session: ShareSessionInfo = {
       token,
       playlistFolder: options.playlistFolder,
       playlistName: options.playlistName?.trim() || options.playlistFolder,
       createdAt: now,
       expiresAt: now + ttl,
+      exportMode,
+      includedFiles:
+        exportMode === 'incremental' && options.includedFiles
+          ? [...options.includedFiles]
+          : undefined,
+      totalPlaylistTracks: Math.max(0, Math.floor(options.totalPlaylistTracks)),
     };
 
     this.sessions.set(token, session);
-    return { ...session };
+    return this.cloneSession(session);
   }
 
   public inspectSession(token: string): ShareSessionLookupResult {
@@ -155,7 +177,7 @@ export class ShareSessionStore {
 
     const found = this.sessions.get(cleanToken);
     if (found) {
-      return { status: 'active', session: { ...found } };
+      return { status: 'active', session: this.cloneSession(found) };
     }
 
     if (this.expiredTokens.has(cleanToken)) {

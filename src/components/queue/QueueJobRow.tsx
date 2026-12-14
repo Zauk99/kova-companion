@@ -4,7 +4,9 @@ import { memo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  CopyCheck,
   Disc3,
+  Download,
   Film,
   Loader2,
   RotateCcw,
@@ -14,6 +16,7 @@ import type { DownloadJob, JobStatus } from '@/types/kova';
 interface QueueJobRowProps {
   job: DownloadJob;
   onRetry: (jobId: string) => void;
+  onForceRedownload: (jobId: string) => void;
   onChangeVideo: (job: DownloadJob) => void;
 }
 
@@ -24,6 +27,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
   downloading: 'Descargando',
   tagging: 'Etiquetando',
   completed: 'Lista',
+  skipped: 'Ya en biblioteca',
   error: 'Error',
   paused: 'Pausada',
 };
@@ -32,6 +36,8 @@ function getStatusClasses(status: JobStatus): string {
   switch (status) {
     case 'completed':
       return 'border-[var(--status-ok)]/30 text-[var(--status-ok)]';
+    case 'skipped':
+      return 'border-[var(--border-subtle)] text-[var(--text-secondary)]';
     case 'error':
       return 'border-[var(--accent)]/40 text-[var(--accent)]';
     case 'downloading':
@@ -66,6 +72,7 @@ function formatDuration(seconds: number | undefined): string | null {
 export const QueueJobRow = memo(function QueueJobRow({
   job,
   onRetry,
+  onForceRedownload,
   onChangeVideo,
 }: QueueJobRowProps) {
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
@@ -75,11 +82,13 @@ export const QueueJobRow = memo(function QueueJobRow({
   const active = isActiveStatus(job.status);
   const progressClamped = Math.max(0, Math.min(100, job.progress));
   const durationLabel = formatDuration(job.metadata.expectedDurationSec);
+  const isReusedLocal =
+    Boolean(job.reusedFromLibrary) ||
+    (job.status === 'queued' && job.duplicateMatch?.kind === 'other_playlist');
 
   return (
     <article className="queue-row-optimized rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 transition-colors hover:bg-[var(--bg-surface-hover)] sm:p-4">
       <div className="flex items-start gap-3.5">
-        {/* Portada cuadrada 1:1 o placeholder Hi-Fi */}
         <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
           {showCoverImage ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -101,7 +110,6 @@ export const QueueJobRow = memo(function QueueJobRow({
           )}
         </div>
 
-        {/* Metadatos y barra de progreso */}
         <div className="min-w-0 flex-1">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
@@ -127,17 +135,29 @@ export const QueueJobRow = memo(function QueueJobRow({
                   </>
                 )}
               </p>
+
+              {isReusedLocal && job.duplicateMatch?.existingPlaylist && (
+                <p className="mt-1 text-[11px] text-[var(--status-ok)]">
+                  Reutilizada local desde «{job.duplicateMatch.existingPlaylist}» (sin descargar)
+                </p>
+              )}
             </div>
 
-            {/* Estado y acciones individuales */}
-            <div className="flex flex-wrap shrink-0 items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {isReusedLocal && (
+                <span className="inline-flex items-center gap-1 rounded-xl border border-[var(--status-ok)]/30 bg-[var(--bg-base)] px-2.5 py-1 font-mono text-[11px] text-[var(--status-ok)]">
+                  <CopyCheck className="h-3 w-3" aria-hidden="true" />
+                  <span>Reutilizada local</span>
+                </span>
+              )}
+
               <span
                 className={`inline-flex items-center gap-1.5 rounded-xl border bg-[var(--bg-base)] px-2.5 py-1 font-mono text-[11px] ${getStatusClasses(job.status)}`}
               >
                 {active && (
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                 )}
-                {job.status === 'completed' && (
+                {(job.status === 'completed' || job.status === 'skipped') && (
                   <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                 )}
                 {job.status === 'error' && (
@@ -145,6 +165,17 @@ export const QueueJobRow = memo(function QueueJobRow({
                 )}
                 {STATUS_LABELS[job.status]}
               </span>
+
+              {job.status === 'skipped' && (
+                <button
+                  type="button"
+                  onClick={() => onForceRedownload(job.id)}
+                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-base)]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Forzar descarga</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -174,15 +205,14 @@ export const QueueJobRow = memo(function QueueJobRow({
             </div>
           </div>
 
-          {/* Barra de progreso acelerada por GPU */}
           <div className="mt-2.5 flex items-center gap-3">
             <div className="h-1 flex-1 overflow-hidden rounded-lg bg-[var(--bg-base)]">
               <div
                 className={`h-full w-full origin-left transition-transform duration-200 ease-out ${
                   job.status === 'completed'
                     ? 'bg-[var(--status-ok)]'
-                    : job.status === 'error'
-                      ? 'bg-[var(--accent)]'
+                    : job.status === 'skipped'
+                      ? 'bg-[var(--text-secondary)]/50'
                       : 'bg-[var(--accent)]'
                 }`}
                 style={{ transform: `scaleX(${progressClamped / 100})` }}

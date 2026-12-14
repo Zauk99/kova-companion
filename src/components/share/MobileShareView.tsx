@@ -6,9 +6,10 @@ import {
   Clock,
   Disc3,
   FileJson,
+  Sparkles,
   Wifi,
 } from 'lucide-react';
-import type { ShareTrackSummary } from '@/types/kova';
+import type { ShareExportMode, ShareTrackSummary } from '@/types/kova';
 import { formatBytes, formatCountdownMs } from '@/lib/share/format';
 import { MobileShareTracksList } from '@/components/share/MobileShareTracksList';
 import { ShareExpiredView } from '@/components/share/ShareExpiredView';
@@ -17,6 +18,8 @@ interface MobileShareViewProps {
   token: string;
   playlistName: string;
   expiresAt: number;
+  exportMode: ShareExportMode;
+  totalPlaylistTracks: number;
   totalSizeBytes: number;
   tracks: ShareTrackSummary[];
 }
@@ -25,6 +28,8 @@ export function MobileShareView({
   token,
   playlistName,
   expiresAt,
+  exportMode,
+  totalPlaylistTracks,
   totalSizeBytes,
   tracks,
 }: MobileShareViewProps) {
@@ -43,10 +48,12 @@ export function MobileShareView({
   const encodedToken = encodeURIComponent(token);
   const zipHref = `/api/share/${encodedToken}/download?mode=zip`;
   const jsonHref = `/api/share/${encodedToken}/download?mode=json`;
+  const isIncremental = exportMode === 'incremental';
+  const newLabel = tracks.length === 1 ? 'MP3 nuevo' : 'MP3 nuevos';
+  const totalLabel = totalPlaylistTracks === 1 ? 'pista' : 'pistas';
 
   return (
     <div className="space-y-4">
-      {/* Cabecera compacta de marca */}
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent)]">
@@ -68,11 +75,18 @@ export function MobileShareView({
         </span>
       </header>
 
-      {/* Tarjeta principal de la playlist */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
         <p className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--accent)]">
-          <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Playlist lista para descargar</span>
+          {isIncremental ? (
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>
+            {isIncremental
+              ? `Pack incremental (${tracks.length} ${newLabel} + JSON completo de ${totalPlaylistTracks} ${totalLabel})`
+              : `Pack completo (${totalPlaylistTracks} MP3 + JSON)`}
+          </span>
         </p>
 
         <h1 className="mt-1.5 font-display text-3xl leading-tight font-normal text-[var(--text-primary)]">
@@ -81,24 +95,31 @@ export function MobileShareView({
 
         <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--text-secondary)]">
           <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2.5 py-1 text-[var(--text-primary)]">
-            {tracks.length} {tracks.length === 1 ? 'canción' : 'canciones'}
+            {isIncremental
+              ? `${tracks.length} ${newLabel}`
+              : `${totalPlaylistTracks} ${totalPlaylistTracks === 1 ? 'canción' : 'canciones'}`}
           </span>
           <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2.5 py-1">
             ~{formatBytes(totalSizeBytes)}
           </span>
           <span className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2.5 py-1">
-            MP3 320k + JSON
+            {isIncremental
+              ? `JSON completo (${totalPlaylistTracks} ${totalLabel})`
+              : 'MP3 320k + JSON'}
           </span>
         </div>
 
-        {/* Acciones principales */}
         <div className="mt-5 space-y-2.5">
           <a
             href={zipHref}
             className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[var(--accent)] px-4 py-3 text-center text-sm font-semibold text-[var(--accent-foreground)] transition-transform active:scale-[0.98]"
           >
             <Archive className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span>Descargar pack completo (.zip · MP3 + JSON)</span>
+            <span>
+              {isIncremental
+                ? `Descargar pack incremental (${tracks.length} ${newLabel} + JSON de ${totalPlaylistTracks} ${totalLabel})`
+                : `Descargar pack completo (${totalPlaylistTracks} MP3 + JSON)`}
+            </span>
           </a>
 
           <a
@@ -106,19 +127,31 @@ export function MobileShareView({
             className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-center text-xs font-medium text-[var(--text-primary)] transition-transform active:scale-[0.98]"
           >
             <FileJson className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-            <span>Descargar solo el .json de Kova</span>
+            <span>
+              Descargar solo el .json completo de Kova ({totalPlaylistTracks} {totalLabel})
+            </span>
           </a>
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[var(--text-secondary)]">
-          Descomprime el <span className="font-mono text-[var(--text-primary)]">.zip</span> en
-          tu carpeta de música e importa el archivo{' '}
-          <span className="font-mono text-[var(--text-primary)]">.json</span> dentro de Kova
-          para recuperar la playlist con su orden y duraciones exactas.
+          {isIncremental ? (
+            <>
+              Descomprime el <span className="font-mono text-[var(--text-primary)]">.zip</span> en
+              tu carpeta de música para añadir solo las pistas nuevas e importa el{' '}
+              <span className="font-mono text-[var(--text-primary)]">.json</span> completo en Kova
+              sin perder tus canciones anteriores.
+            </>
+          ) : (
+            <>
+              Descomprime el <span className="font-mono text-[var(--text-primary)]">.zip</span> en
+              tu carpeta de música e importa el archivo{' '}
+              <span className="font-mono text-[var(--text-primary)]">.json</span> dentro de Kova
+              para recuperar la playlist con su orden y duraciones exactas.
+            </>
+          )}
         </p>
       </section>
 
-      {/* Lista desplegable de pistas sueltas */}
       <MobileShareTracksList token={token} tracks={tracks} />
     </div>
   );

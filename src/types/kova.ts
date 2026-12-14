@@ -5,8 +5,39 @@ export type JobStatus =
   | 'downloading'
   | 'tagging'
   | 'completed'
+  | 'skipped'
   | 'error'
   | 'paused';
+
+export type DuplicateMatchKind = 'same_playlist' | 'other_playlist';
+export type DuplicateMatchSource = 'isrc' | 'metadata';
+
+export interface DuplicateMatch {
+  kind: DuplicateMatchKind;
+  existingRelativePath: string;
+  existingPlaylist: string;
+  matchedBy: DuplicateMatchSource;
+}
+
+export type PlaylistCollisionStrategy = 'sync' | 'overwrite' | 'create_new';
+
+export interface CsvCollisionResponse {
+  collision: true;
+  existingPlaylist: string;
+  existingFolder: string;
+  existingTrackCount: number;
+  suggestedNewName: string;
+}
+
+export interface CsvImportBatchSummary {
+  playlistName: string;
+  playlistFolder: string;
+  total: number;
+  queuedNew: number;
+  skippedSamePlaylist: number;
+  reusableOtherPlaylist: number;
+  extraLocalCount: number;
+}
 
 export interface SystemBinaryStatus {
   name: 'yt-dlp' | 'ffmpeg' | 'ffprobe';
@@ -55,6 +86,9 @@ export interface DownloadJob {
   outputRelativePath?: string; // Relativo a ./downloads
   actualDurationSec?: number; // Medido por ffprobe tras generar el MP3
   errorMessage?: string;
+  duplicateMatch?: DuplicateMatch;
+  reusedFromLibrary?: boolean;
+  isNewInBatch?: boolean;
 }
 
 export interface YoutubeCandidate {
@@ -72,7 +106,8 @@ export type QueueAction =
   | 'retry'
   | 'retry_all'
   | 'clear_completed'
-  | 'replace_video';
+  | 'replace_video'
+  | 'force_redownload';
 
 export interface Mp3TagData {
   title: string;
@@ -82,6 +117,7 @@ export interface Mp3TagData {
   year: string;
   trackNumber?: number;
   genre: string;
+  isrc?: string;
   coverDataUrl?: string;
 }
 
@@ -127,6 +163,7 @@ export interface QueueSummary {
   queued: number;
   active: number;
   completed: number;
+  skipped: number;
   error: number;
   paused: number;
 }
@@ -185,12 +222,17 @@ export interface LocalNetworkIpInfo {
   isVirtual: boolean;
 }
 
+export type ShareExportMode = 'full' | 'incremental';
+
 export interface ShareSessionInfo {
   token: string;
   playlistFolder: string;
   playlistName: string;
   createdAt: number;
   expiresAt: number;
+  exportMode: ShareExportMode;
+  includedFiles?: string[];
+  totalPlaylistTracks: number;
 }
 
 export interface CreateShareSessionResponse {
@@ -203,6 +245,9 @@ export interface CreateShareSessionResponse {
   totalSizeBytes: number;
   playlistFolder: string;
   playlistName: string;
+  exportMode: ShareExportMode;
+  totalPlaylistTracks: number;
+  includedFiles?: string[];
 }
 
 export interface ShareTrackSummary {

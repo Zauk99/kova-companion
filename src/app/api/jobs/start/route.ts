@@ -12,6 +12,7 @@ const VALID_ACTIONS = new Set<QueueAction>([
   'retry_all',
   'clear_completed',
   'replace_video',
+  'force_redownload',
 ]);
 
 function isQueueAction(value: unknown): value is QueueAction {
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         error:
-          'Acción de cola no válida. Usa: start, pause, retry, retry_all, clear_completed o replace_video.',
+          'Acción de cola no válida. Usa: start, pause, retry, retry_all, clear_completed, replace_video o force_redownload.',
       },
       { status: 400 }
     );
@@ -99,6 +100,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               ? youtubeThumbnailUrl.trim()
               : undefined,
         });
+        break;
+      case 'force_redownload':
+        if (typeof jobId !== 'string' || jobId.trim().length === 0) {
+          return NextResponse.json(
+            { error: 'Debes indicar el identificador de la pista para forzar la descarga.' },
+            { status: 400 }
+          );
+        }
+        snapshot = await manager.forceRedownloadJob(jobId.trim());
         break;
     }
 

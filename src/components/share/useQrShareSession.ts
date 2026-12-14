@@ -2,11 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import type { CreateShareSessionResponse } from '@/types/kova';
+import type {
+  CreateShareSessionResponse,
+  ShareExportMode,
+} from '@/types/kova';
 
 export interface QrShareTarget {
   playlistFolder: string;
   playlistName?: string;
+  initialMode?: ShareExportMode;
+  incrementalFiles?: string[];
 }
 
 function revokeTokenInBackground(token: string): void {
@@ -17,6 +22,18 @@ function revokeTokenInBackground(token: string): void {
 }
 
 export function useQrShareSession(target: QrShareTarget) {
+  const incrementalFiles = useMemo(
+    () => target.incrementalFiles ?? [],
+    [target.incrementalFiles]
+  );
+  const canToggleIncremental = incrementalFiles.length > 0;
+  const resolvedInitialMode: ShareExportMode =
+    target.initialMode === 'incremental' && canToggleIncremental
+      ? 'incremental'
+      : 'full';
+
+  const [exportMode, setExportModeState] =
+    useState<ShareExportMode>(resolvedInitialMode);
   const [session, setSession] = useState<CreateShareSessionResponse | null>(null);
   const [selectedIp, setSelectedIp] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
@@ -47,6 +64,9 @@ export function useQrShareSession(target: QrShareTarget) {
           body: JSON.stringify({
             playlistFolder: targetFolder,
             playlistName: targetName,
+            exportMode,
+            selectedFiles:
+              exportMode === 'incremental' ? incrementalFiles : undefined,
           }),
           signal: controller.signal,
         });
@@ -71,9 +91,11 @@ export function useQrShareSession(target: QrShareTarget) {
 
         activeTokenRef.current = payload.token;
         setSession(payload);
-        setSelectedIp(
-          payload.ips[0] ??
-            (typeof window !== 'undefined' ? window.location.hostname : 'localhost')
+        setSelectedIp((prev) =>
+          prev && payload.ips.includes(prev)
+            ? prev
+            : payload.ips[0] ??
+              (typeof window !== 'undefined' ? window.location.hostname : 'localhost')
         );
         setNowMs(Date.now());
       } catch (error) {
@@ -95,7 +117,7 @@ export function useQrShareSession(target: QrShareTarget) {
       cancelled = true;
       controller.abort();
     };
-  }, [targetFolder, targetName, nonce]);
+  }, [targetFolder, targetName, exportMode, incrementalFiles, nonce]);
 
   useEffect(() => {
     return () => {
@@ -176,11 +198,29 @@ export function useQrShareSession(target: QrShareTarget) {
     setNonce((n) => n + 1);
   }, []);
 
+  const setExportMode = useCallback(
+    (nextMode: ShareExportMode): void => {
+      if (nextMode === exportMode) return;
+      if (nextMode === 'incremental' && !canToggleIncremental) return;
+      setIsLoading(true);
+      setErrorMessage(null);
+      setSession(null);
+      setQrDataUrl(null);
+      setCopied(false);
+      setExportModeState(nextMode);
+    },
+    [exportMode, canToggleIncremental]
+  );
+
   const remainingMs = session ? Math.max(0, session.expiresAt - nowMs) : 0;
   const isExpired = Boolean(session && remainingMs <= 0);
 
   return {
     session,
+    exportMode,
+    setExportMode,
+    canToggleIncremental,
+    incrementalFilesCount: incrementalFiles.length,
     selectedIp,
     setSelectedIp,
     shareUrl,

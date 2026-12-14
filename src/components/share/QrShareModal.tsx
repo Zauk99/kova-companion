@@ -24,6 +24,10 @@ function QrShareDialog({
 }) {
   const {
     session,
+    exportMode,
+    setExportMode,
+    canToggleIncremental,
+    incrementalFilesCount,
     selectedIp,
     setSelectedIp,
     shareUrl,
@@ -109,12 +113,16 @@ function QrShareDialog({
           ) : session ? (
             <QrShareBody
               session={session}
+              exportMode={exportMode}
+              canToggleIncremental={canToggleIncremental}
+              incrementalFilesCount={incrementalFilesCount}
               selectedIp={selectedIp}
               shareUrl={shareUrl}
               qrDataUrl={qrDataUrl}
               remainingMs={remainingMs}
               isExpired={isExpired}
               copied={copied}
+              onChangeExportMode={setExportMode}
               onSelectIp={setSelectedIp}
               onCopyUrl={copyShareUrl}
               onRegenerate={regenerate}
@@ -138,9 +146,10 @@ function QrShareDialog({
 
 export function QrShareModal({ target, onClose }: QrShareModalProps) {
   if (!target) return null;
+  const targetKey = `${target.playlistFolder}:${target.initialMode ?? 'full'}:${(target.incrementalFiles ?? []).join('|')}`;
   return (
     <QrShareDialog
-      key={target.playlistFolder}
+      key={targetKey}
       target={target}
       onClose={onClose}
     />

@@ -2,13 +2,27 @@
 
 import { useRef, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, SlidersHorizontal, Upload } from 'lucide-react';
-import type { QueueSnapshot } from '@/types/kova';
+import {
+  CheckCircle2,
+  Info,
+  SlidersHorizontal,
+  Upload,
+} from 'lucide-react';
+import type {
+  CsvCollisionResponse,
+  CsvImportBatchSummary,
+  PlaylistCollisionStrategy,
+  QueueSnapshot,
+} from '@/types/kova';
 import { CsvSelectedFileForm } from '@/components/queue/CsvSelectedFileForm';
+import { PlaylistCollisionModal } from '@/components/queue/PlaylistCollisionModal';
 
-interface CsvImportResponse {
-  playlistName?: string;
-  addedCount?: number;
+interface CsvImportApiResponse extends Partial<CsvImportBatchSummary> {
+  collision?: boolean;
+  existingPlaylist?: string;
+  existingFolder?: string;
+  existingTrackCount?: number;
+  suggestedNewName?: string;
   snapshot?: QueueSnapshot;
   error?: string;
 }
@@ -34,11 +48,13 @@ export function CsvDropzone({ onImported }: CsvDropzoneProps) {
   const [playlistName, setPlaylistName] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [batchSummary, setBatchSummary] = useState<CsvImportBatchSummary | null>(null);
+  const [collision, setCollision] = useState<CsvCollisionResponse | null>(null);
 
   const selectFile = (file: File | null): void => {
     setErrorMessage(null);
-    setFeedbackMessage(null);
+    setBatchSummary(null);
+    setCollision(null);
     if (!file) {
       setSelectedFile(null);
       setPlaylistName('');
@@ -51,7 +67,9 @@ export function CsvDropzone({ onImported }: CsvDropzoneProps) {
     }
 
     setSelectedFile(file);
-    setPlaylistName(deriveLocalPlaylistName(file.name));
+    setPlaylistName((prev) =>
+      prev.trim().length > 0 ? prev : deriveLocalPlaylistName(file.name)
+    );
   };
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
@@ -65,42 +83,80 @@ export function CsvDropzone({ onImported }: CsvDropzoneProps) {
     selectFile(event.dataTransfer.files?.[0] ?? null);
   };
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
+  const submitImport = async (options?: {
+    collisionStrategy?: PlaylistCollisionStrategy;
+    overridePlaylistName?: string;
+  }): Promise<void> => {
     if (!selectedFile || isUploading) return;
     setIsUploading(true);
     setErrorMessage(null);
-    setFeedbackMessage(null);
+    setBatchSummary(null);
 
     try {
       const formData = new FormData();
       formData.append('file', selectedFile);
-      formData.append('playlistName', playlistName.trim());
+      formData.append(
+        'playlistName',
+        (options?.overridePlaylistName ?? playlistName).trim()
+      );
+      if (options?.collisionStrategy) {
+        formData.append('collisionStrategy', options.collisionStrategy);
+      }
 
       const response = await fetch('/api/import/csv', {
         method: 'POST',
         body: formData,
       });
 
-      const payload = (await response.json()) as CsvImportResponse;
+      const payload = (await response.json()) as CsvImportApiResponse;
+
+      if (
+        response.status === 409 &&
+        payload.collision === true &&
+        typeof payload.existingFolder === 'string' &&
+        typeof payload.existingTrackCount === 'number' &&
+        typeof payload.suggestedNewName === 'string'
+      ) {
+        setCollision({
+          collision: true,
+          existingPlaylist: payload.existingPlaylist ?? payload.existingFolder,
+          existingFolder: payload.existingFolder,
+          existingTrackCount: payload.existingTrackCount,
+          suggestedNewName: payload.suggestedNewName,
+        });
+        return;
+      }
+
       if (!response.ok || !payload.snapshot) {
+        setCollision(null);
         setErrorMessage(payload.error ?? 'No se pudo importar el archivo CSV.');
         return;
       }
 
+      setCollision(null);
       onImported(payload.snapshot);
-      const added = payload.addedCount ?? 0;
-      const targetName = payload.playlistName ?? playlistName;
-      setFeedbackMessage(
-        `Se añadieron ${added} ${added === 1 ? 'pista' : 'pistas'} en «${targetName}».`
-      );
+      setBatchSummary({
+        playlistName: payload.playlistName ?? playlistName,
+        playlistFolder: payload.playlistFolder ?? playlistName,
+        total: payload.total ?? 0,
+        queuedNew: payload.queuedNew ?? 0,
+        skippedSamePlaylist: payload.skippedSamePlaylist ?? 0,
+        reusableOtherPlaylist: payload.reusableOtherPlaylist ?? 0,
+        extraLocalCount: payload.extraLocalCount ?? 0,
+      });
       setSelectedFile(null);
       setPlaylistName('');
     } catch {
+      setCollision(null);
       setErrorMessage('Error de conexión al enviar el archivo CSV al servidor local.');
     } finally {
       setIsUploading(false);
     }
+  };
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    void submitImport();
   };
 
   return (
@@ -142,10 +198,28 @@ export function CsvDropzone({ onImported }: CsvDropzoneProps) {
 
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
             Arrastra un archivo <span className="font-mono text-[var(--text-primary)]">.csv</span>{' '}
-            aquí o selecciónalo desde tu equipo para preparar el lote en MP3 320 kbps.
+            aquí o selecciónalo desde tu equipo para preparar o sincronizar tu playlist en MP3 320 kbps.
           </p>
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-4 w-full max-w-md text-left">
+            <label
+              htmlFor="csv-pre-playlist-name"
+              className="block font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--text-secondary)]"
+            >
+              Nombre de la playlist (opcional, se precarga al elegir CSV)
+            </label>
+            <input
+              id="csv-pre-playlist-name"
+              type="text"
+              value={playlistName}
+              onChange={(event) => setPlaylistName(event.target.value)}
+              placeholder="Ej. Clásicos de estudio"
+              maxLength={120}
+              className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[var(--accent)] focus:outline-none"
+            />
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
@@ -180,12 +254,56 @@ export function CsvDropzone({ onImported }: CsvDropzoneProps) {
           {errorMessage}
         </p>
       )}
-      {feedbackMessage && (
-        <p role="status" className="mt-4 flex items-center gap-2 rounded-xl border border-[var(--status-ok)]/30 bg-[var(--bg-base)] px-3.5 py-2.5 text-xs text-[var(--status-ok)]">
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{feedbackMessage}</span>
-        </p>
+
+      {batchSummary && (
+        <div className="mt-4 space-y-2">
+          <p
+            role="status"
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--status-ok)]/30 bg-[var(--bg-base)] px-3.5 py-2.5 text-xs text-[var(--status-ok)]"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              <strong className="font-medium text-[var(--text-primary)]">
+                {batchSummary.playlistName}:
+              </strong>{' '}
+              <span className="font-mono">
+                {batchSummary.total} pistas analizadas · {batchSummary.queuedNew} nuevas ·{' '}
+                {batchSummary.skippedSamePlaylist} ya en biblioteca ·{' '}
+                {batchSummary.reusableOtherPlaylist} reutilizadas
+              </span>
+            </span>
+          </p>
+
+          {batchSummary.extraLocalCount > 0 && (
+            <p className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]" aria-hidden="true" />
+              <span>
+                Hay{' '}
+                <span className="font-mono text-[var(--text-primary)]">
+                  {batchSummary.extraLocalCount}{' '}
+                  {batchSummary.extraLocalCount === 1
+                    ? 'canción local'
+                    : 'canciones locales'}
+                </span>{' '}
+                en «{batchSummary.playlistFolder}» que ya no aparecían en el CSV (conservadas en
+                disco sin borrar).
+              </span>
+            </p>
+          )}
+        </div>
       )}
+
+      <PlaylistCollisionModal
+        collision={collision}
+        isSubmitting={isUploading}
+        onSelectStrategy={(strategy, customName) => {
+          void submitImport({
+            collisionStrategy: strategy,
+            overridePlaylistName: customName,
+          });
+        }}
+        onClose={() => setCollision(null)}
+      />
     </section>
   );
 }

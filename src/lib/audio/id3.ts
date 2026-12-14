@@ -428,7 +428,7 @@ export async function writeTrackId3Tags(
   }
 
   if (metadata.isrc && metadata.isrc.trim().length > 0) {
-    tags.ISRC = metadata.isrc.trim();
+    tags.ISRC = metadata.isrc.trim().toUpperCase();
   }
 
   if (cover) {
@@ -469,6 +469,16 @@ export async function readMp3Tags(
     coverDataUrl = `data:${detectedMime};base64,${base64}`;
   }
 
+  const rawFrames = tags.raw as Record<string, unknown> | undefined;
+  const rawTsrc =
+    typeof rawFrames?.TSRC === 'string' && rawFrames.TSRC.trim().length > 0
+      ? rawFrames.TSRC.trim()
+      : undefined;
+  const isrc =
+    typeof tags.ISRC === 'string' && tags.ISRC.trim().length > 0
+      ? tags.ISRC.trim()
+      : rawTsrc;
+
   return {
     title: typeof tags.title === 'string' && tags.title.trim().length > 0
       ? tags.title.trim()
@@ -481,6 +491,7 @@ export async function readMp3Tags(
       typeof tags.trackNumber === 'string' ? tags.trackNumber : undefined
     ),
     genre: typeof tags.genre === 'string' ? tags.genre.trim() : '',
+    isrc,
     coverDataUrl,
   };
 }

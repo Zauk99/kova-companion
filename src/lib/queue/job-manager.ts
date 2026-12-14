@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import type {
   CompanionSettings,
   DownloadJob,
+  DuplicateMatch,
   JobStatus,
   QueueSnapshot,
   QueueStreamEvent,
@@ -12,13 +14,34 @@ import { writeTrackId3Tags } from '@/lib/audio/id3';
 import { resolveTrackCoverUrl } from '@/lib/audio/metadata';
 import { probeAudioDurationSec } from '@/lib/audio/probe';
 import {
+  buildSafeBaseFileName,
   downloadTrackAsMp3,
   isValidYoutubeUrl,
   searchYoutubeTrack,
 } from '@/lib/audio/ytdlp';
+import { upsertLibraryIndexEntry } from '@/lib/library/scanner';
+import {
+  resolveSafeDownloadPath,
+  sanitizeWindowsName,
+  toRelativeDownloadPath,
+} from '@/lib/paths';
 import { DEFAULT_SETTINGS, readSettings } from '@/lib/settings';
 
 export type QueueListener = (event: QueueStreamEvent) => void;
+
+export interface EnqueueJobInput {
+  metadata: TrackMetadata;
+  status?: 'queued' | 'skipped';
+  progress?: number;
+  outputRelativePath?: string;
+  duplicateMatch?: DuplicateMatch;
+  reusedFromLibrary?: boolean;
+  isNewInBatch?: boolean;
+}
+
+export interface EnqueueBatchOptions {
+  replaceExistingPlaylistJobs?: boolean;
+}
 
 interface PendingDelay {
   timer: ReturnType<typeof setTimeout>;
@@ -45,6 +68,7 @@ function cloneJob(job: DownloadJob): DownloadJob {
   return {
     ...job,
     metadata: { ...job.metadata },
+    duplicateMatch: job.duplicateMatch ? { ...job.duplicateMatch } : undefined,
   };
 }
 
@@ -53,11 +77,12 @@ export class JobManager {
   private isRunning = false;
   private isPaused = false;
   private activeWorkers = 0;
-  private dispatchedInRun = 0;
+  private youtubeDispatchedInRun = 0;
   private currentSettings: CompanionSettings = { ...DEFAULT_SETTINGS };
   private listeners = new Set<QueueListener>();
   private pendingDelays = new Set<PendingDelay>();
   private manualYoutubeJobIds = new Set<string>();
+  private forceYoutubeJobIds = new Set<string>();
 
   public getJobById(jobId: string): DownloadJob | null {
     const found = this.jobs.find((job) => job.id === jobId);
@@ -75,6 +100,7 @@ export class JobManager {
     let queued = 0;
     let active = 0;
     let completed = 0;
+    let skipped = 0;
     let error = 0;
     let paused = 0;
 
@@ -83,6 +109,8 @@ export class JobManager {
         queued += 1;
       } else if (job.status === 'completed') {
         completed += 1;
+      } else if (job.status === 'skipped') {
+        skipped += 1;
       } else if (job.status === 'error') {
         error += 1;
       } else if (job.status === 'paused') {
@@ -97,6 +125,7 @@ export class JobManager {
       queued,
       active,
       completed,
+      skipped,
       error,
       paused,
     };
@@ -115,20 +144,65 @@ export class JobManager {
   }
 
   /**
-   * Añade un lote de pistas parseadas en estado `queued`.
+   * Añade un lote de pistas parseadas (o ya clasificadas frente a la biblioteca local).
    */
   public enqueueBatch(
     playlistName: string,
-    tracks: TrackMetadata[]
+    items: TrackMetadata[] | EnqueueJobInput[],
+    options?: EnqueueBatchOptions
   ): DownloadJob[] {
     const cleanPlaylistName = playlistName.trim() || 'Playlist de Exportify';
-    const created: DownloadJob[] = tracks.map((track) => ({
-      id: crypto.randomUUID(),
-      playlistName: cleanPlaylistName,
-      status: 'queued',
-      progress: 0,
-      metadata: { ...track },
-    }));
+    const targetFolderKey = sanitizeWindowsName(cleanPlaylistName, 'Playlist').toLowerCase();
+
+    if (options?.replaceExistingPlaylistJobs) {
+      this.jobs = this.jobs.filter((existing) => {
+        const existingFolderKey = sanitizeWindowsName(
+          existing.playlistName,
+          'Playlist'
+        ).toLowerCase();
+        if (existingFolderKey !== targetFolderKey) {
+          return true;
+        }
+        return ACTIVE_STATUSES.has(existing.status);
+      });
+    } else {
+      for (const existing of this.jobs) {
+        const existingFolderKey = sanitizeWindowsName(
+          existing.playlistName,
+          'Playlist'
+        ).toLowerCase();
+        if (existingFolderKey === targetFolderKey) {
+          existing.isNewInBatch = false;
+        }
+      }
+    }
+
+    const created: DownloadJob[] = items.map((entry) => {
+      const normalized: EnqueueJobInput =
+        'metadata' in entry
+          ? entry
+          : {
+              metadata: entry,
+              status: 'queued',
+              progress: 0,
+              isNewInBatch: true,
+            };
+
+      const initialStatus = normalized.status ?? 'queued';
+      return {
+        id: crypto.randomUUID(),
+        playlistName: cleanPlaylistName,
+        status: initialStatus,
+        progress: normalized.progress ?? (initialStatus === 'skipped' ? 100 : 0),
+        metadata: { ...normalized.metadata },
+        outputRelativePath: normalized.outputRelativePath,
+        duplicateMatch: normalized.duplicateMatch
+          ? { ...normalized.duplicateMatch }
+          : undefined,
+        reusedFromLibrary: normalized.reusedFromLibrary,
+        isNewInBatch: normalized.isNewInBatch ?? initialStatus !== 'skipped',
+      };
+    });
 
     this.jobs.push(...created);
     this.emitSnapshot();
@@ -160,7 +234,7 @@ export class JobManager {
     }
 
     if (!this.isRunning) {
-      this.dispatchedInRun = 0;
+      this.youtubeDispatchedInRun = 0;
     }
 
     this.isRunning = true;
@@ -240,7 +314,41 @@ export class JobManager {
     target.youtubeUrl = cleanUrl;
     target.youtubeTitle = options.youtubeTitle?.trim() || undefined;
     target.youtubeThumbnailUrl = options.youtubeThumbnailUrl?.trim() || undefined;
+    target.duplicateMatch = undefined;
+    target.reusedFromLibrary = false;
+    target.isNewInBatch = true;
     this.manualYoutubeJobIds.add(target.id);
+    this.forceYoutubeJobIds.add(target.id);
+
+    this.emitJobUpdated(target);
+    return this.start();
+  }
+
+  /**
+   * Fuerza la descarga desde YouTube de cualquier pista marcada como `skipped` (o ya existente),
+   * sobrescribiendo la pista en la carpeta de la playlist y actualizando el índice local.
+   */
+  public async forceRedownloadJob(jobId: string): Promise<QueueSnapshot> {
+    const target = this.jobs.find((job) => job.id === jobId);
+    if (!target) {
+      throw new Error('No se encontró la pista solicitada en la cola.');
+    }
+
+    if (ACTIVE_STATUSES.has(target.status)) {
+      return this.getSnapshot();
+    }
+
+    target.status = 'queued';
+    target.progress = 0;
+    target.errorMessage = undefined;
+    target.duplicateMatch = undefined;
+    target.reusedFromLibrary = false;
+    target.isNewInBatch = true;
+    target.youtubeUrl = undefined;
+    target.youtubeTitle = undefined;
+    target.youtubeThumbnailUrl = undefined;
+    this.manualYoutubeJobIds.delete(target.id);
+    this.forceYoutubeJobIds.add(target.id);
 
     this.emitJobUpdated(target);
     return this.start();
@@ -313,29 +421,42 @@ export class JobManager {
     }
   }
 
+  private isLocalReuseJob(job: DownloadJob): boolean {
+    return (
+      job.duplicateMatch?.kind === 'other_playlist' &&
+      !this.manualYoutubeJobIds.has(job.id) &&
+      !this.forceYoutubeJobIds.has(job.id)
+    );
+  }
+
   private async runWorker(): Promise<void> {
     try {
       while (this.isRunning && !this.isPaused) {
-        const shouldWaitBeforeNext = this.dispatchedInRun > 0;
-        if (shouldWaitBeforeNext) {
+        const job = this.takeNextQueuedJob();
+        if (!job) {
+          break;
+        }
+
+        const localReuse = this.isLocalReuseJob(job);
+        if (!localReuse && this.youtubeDispatchedInRun > 0) {
           const delayMs = randomDelayBetween(
             this.currentSettings.delayMinMs,
             this.currentSettings.delayMaxMs
           );
           const completedDelay = await this.waitInterruptibleDelay(delayMs);
           if (!completedDelay || !this.isRunning || this.isPaused) {
+            job.status = 'queued';
+            job.progress = 0;
+            this.emitJobUpdated(job);
             break;
           }
         }
 
-        const job = this.takeNextQueuedJob();
-        if (!job) {
-          break;
+        if (!localReuse) {
+          this.youtubeDispatchedInRun += 1;
         }
 
-        this.dispatchedInRun += 1;
         this.emitJobUpdated(job);
-
         await this.processJob(job, this.currentSettings);
       }
     } finally {
@@ -350,11 +471,62 @@ export class JobManager {
     }
   }
 
+  private async tryReuseFromOtherPlaylist(job: DownloadJob): Promise<boolean> {
+    if (!this.isLocalReuseJob(job) || !job.duplicateMatch) {
+      return false;
+    }
+
+    const sourcePath = resolveSafeDownloadPath(job.duplicateMatch.existingRelativePath);
+    const sourceStat = await fs.stat(sourcePath).catch(() => null);
+    if (!sourceStat || !sourceStat.isFile()) {
+      // El archivo origen ya no existe en disco; se continuará con descarga normal.
+      job.duplicateMatch = undefined;
+      return false;
+    }
+
+    job.status = 'tagging';
+    job.progress = 60;
+    this.emitJobUpdated(job);
+
+    const safePlaylistDir = sanitizeWindowsName(job.playlistName, 'Playlist');
+    const playlistDirPath = resolveSafeDownloadPath(safePlaylistDir);
+    await fs.mkdir(playlistDirPath, { recursive: true });
+
+    const baseFileName = buildSafeBaseFileName(job.metadata);
+    const destPath = resolveSafeDownloadPath(safePlaylistDir, `${baseFileName}.mp3`);
+
+    if (sourcePath.toLowerCase() !== destPath.toLowerCase()) {
+      await fs.copyFile(sourcePath, destPath);
+    }
+
+    const measuredDuration = await probeAudioDurationSec(destPath).catch(() => 0);
+    if (measuredDuration > 0) {
+      job.actualDurationSec = measuredDuration;
+    }
+
+    await upsertLibraryIndexEntry(destPath).catch(() => undefined);
+
+    job.outputRelativePath = toRelativeDownloadPath(destPath);
+    job.reusedFromLibrary = true;
+    job.isNewInBatch = true;
+    job.status = 'completed';
+    job.progress = 100;
+    job.errorMessage = undefined;
+    this.emitJobUpdated(job);
+    return true;
+  }
+
   private async processJob(
     job: DownloadJob,
     settings: CompanionSettings
   ): Promise<void> {
     try {
+      // 0. Reutilización local desde otra playlist (cero llamadas a yt-dlp)
+      const reused = await this.tryReuseFromOtherPlaylist(job);
+      if (reused) {
+        return;
+      }
+
       // 1. Resolución de carátula 1000x1000 por ISRC o texto en Deezer (no bloqueante)
       const coverUrl = await resolveTrackCoverUrl(job.metadata);
       if (coverUrl) {
@@ -365,6 +537,7 @@ export class JobManager {
       const useManualYoutubeUrl =
         this.manualYoutubeJobIds.has(job.id) && Boolean(job.youtubeUrl);
       this.manualYoutubeJobIds.delete(job.id);
+      this.forceYoutubeJobIds.delete(job.id);
 
       let targetVideoUrl: string;
       if (useManualYoutubeUrl && job.youtubeUrl) {
@@ -406,6 +579,11 @@ export class JobManager {
       // 4. Etiquetado ID3v2.3 sin recodificar + carátula 1:1 (Deezer o recorte ffmpeg)
       await this.runPostDownloadStage(job, downloadResult.absoluteMp3Path);
 
+      // 5. Actualiza el índice local de biblioteca con el nuevo MP3 etiquetado
+      await upsertLibraryIndexEntry(downloadResult.absoluteMp3Path).catch(() => undefined);
+
+      job.reusedFromLibrary = false;
+      job.isNewInBatch = true;
       job.status = 'completed';
       job.progress = 100;
       job.errorMessage = undefined;

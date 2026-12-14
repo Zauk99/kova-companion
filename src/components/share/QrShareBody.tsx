@@ -8,17 +8,25 @@ import {
   ShieldAlert,
   Wifi,
 } from 'lucide-react';
-import type { CreateShareSessionResponse } from '@/types/kova';
+import type {
+  CreateShareSessionResponse,
+  ShareExportMode,
+} from '@/types/kova';
 import { formatBytes, formatCountdownMs } from '@/lib/share/format';
+import { ShareExportModeToggle } from '@/components/share/ShareExportModeToggle';
 
 interface QrShareBodyProps {
   session: CreateShareSessionResponse;
+  exportMode: ShareExportMode;
+  canToggleIncremental: boolean;
+  incrementalFilesCount: number;
   selectedIp: string;
   shareUrl: string;
   qrDataUrl: string | null;
   remainingMs: number;
   isExpired: boolean;
   copied: boolean;
+  onChangeExportMode: (mode: ShareExportMode) => void;
   onSelectIp: (ip: string) => void;
   onCopyUrl: () => void;
   onRegenerate: () => void;
@@ -26,27 +34,43 @@ interface QrShareBodyProps {
 
 export function QrShareBody({
   session,
+  exportMode,
+  canToggleIncremental,
+  incrementalFilesCount,
   selectedIp,
   shareUrl,
   qrDataUrl,
   remainingMs,
   isExpired,
   copied,
+  onChangeExportMode,
   onSelectIp,
   onCopyUrl,
   onRegenerate,
 }: QrShareBodyProps) {
   const hasMultipleIps = session.ips.length > 1;
   const noLanIpDetected = session.ips.length === 0;
+  const isIncremental = session.exportMode === 'incremental';
 
   return (
     <div className="space-y-4">
+      {canToggleIncremental && (
+        <ShareExportModeToggle
+          exportMode={exportMode}
+          incrementalCount={incrementalFilesCount}
+          totalPlaylistTracks={session.totalPlaylistTracks}
+          disabled={false}
+          onChangeMode={onChangeExportMode}
+        />
+      )}
+
       {/* Resumen de playlist y cuenta atrás */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 py-2.5 text-xs">
-        <div className="flex items-center gap-2 font-mono text-[var(--text-secondary)]">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[var(--text-secondary)]">
           <span className="text-[var(--text-primary)]">
-            {session.trackCount}{' '}
-            {session.trackCount === 1 ? 'pista' : 'pistas'}
+            {isIncremental
+              ? `${session.trackCount} MP3 ${session.trackCount === 1 ? 'nuevo' : 'nuevos'} · JSON ${session.totalPlaylistTracks}`
+              : `${session.trackCount} ${session.trackCount === 1 ? 'pista' : 'pistas'} + JSON`}
           </span>
           <span className="opacity-50">·</span>
           <span>{formatBytes(session.totalSizeBytes)}</span>
@@ -108,13 +132,14 @@ export function QrShareBody({
               )}
             </div>
             <p className="mt-3 text-center text-xs text-[var(--text-secondary)]">
-              Escanea con la cámara de tu móvil para descargar los MP3 y el JSON de Kova
+              {isIncremental
+                ? `Entrega solo ${session.trackCount} MP3 ${session.trackCount === 1 ? 'nuevo' : 'nuevos'} junto con el JSON completo de ${session.totalPlaylistTracks} pistas`
+                : 'Escanea con la cámara de tu móvil para descargar todos los MP3 y el JSON de Kova'}
             </p>
           </>
         )}
       </div>
 
-      {/* Selector de IP local si hay múltiples adaptadores */}
       {hasMultipleIps && !isExpired && (
         <div className="space-y-1.5">
           <label
@@ -128,7 +153,7 @@ export function QrShareBody({
             id="share-ip-select"
             value={selectedIp}
             onChange={(event) => onSelectIp(event.target.value)}
-            className="min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 text-xs font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+            className="min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           >
             {session.ipDetails.map((item) => (
               <option key={item.address} value={item.address}>
@@ -140,7 +165,6 @@ export function QrShareBody({
         </div>
       )}
 
-      {/* URL visible copiable */}
       {!isExpired && (
         <div className="space-y-1.5">
           <p className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">
@@ -176,7 +200,6 @@ export function QrShareBody({
         </div>
       )}
 
-      {/* Aviso Wi-Fi y Firewall Windows Defender */}
       <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-3.5 py-3 text-xs leading-relaxed text-[var(--text-secondary)]">
         <ShieldAlert
           className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]"

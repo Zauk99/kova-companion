@@ -222,6 +222,7 @@ export function LibraryWorkspace() {
       <PlaylistSelectorBar
         playlists={playlists}
         selectedPlaylist={selectedPlaylist}
+        selectedTrackCount={selectedTracks.length}
         canShareSelected={Boolean(selectedPlaylist) && tracks.length > 0}
         isLoading={isLoadingPlaylists || isLoadingTracks}
         onSelectPlaylist={(name) => void loadPlaylistTracks(name)}
@@ -231,6 +232,21 @@ export function LibraryWorkspace() {
             setShareTarget({
               playlistFolder: selectedPlaylist,
               playlistName: selectedPlaylist,
+              initialMode: 'full',
+              incrementalFiles:
+                selectedTracks.length > 0
+                  ? selectedTracks.map((item) => item.fileName)
+                  : undefined,
+            });
+          }
+        }}
+        onOpenIncrementalShare={() => {
+          if (selectedPlaylist && selectedTracks.length > 0) {
+            setShareTarget({
+              playlistFolder: selectedPlaylist,
+              playlistName: selectedPlaylist,
+              initialMode: 'incremental',
+              incrementalFiles: selectedTracks.map((item) => item.fileName),
             });
           }
         }}

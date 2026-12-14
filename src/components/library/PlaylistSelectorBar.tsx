@@ -1,27 +1,31 @@
 'use client';
 
 import Link from 'next/link';
-import { FolderOpen, ListMusic, QrCode, RefreshCw } from 'lucide-react';
+import { FolderOpen, ListMusic, QrCode, RefreshCw, Sparkles } from 'lucide-react';
 import type { LibraryPlaylistSummary } from '@/types/kova';
 
 interface PlaylistSelectorBarProps {
   playlists: LibraryPlaylistSummary[];
   selectedPlaylist: string | null;
+  selectedTrackCount: number;
   canShareSelected: boolean;
   isLoading: boolean;
   onSelectPlaylist: (playlistName: string) => void;
   onRefresh: () => void;
   onOpenShare: () => void;
+  onOpenIncrementalShare: () => void;
 }
 
 export function PlaylistSelectorBar({
   playlists,
   selectedPlaylist,
+  selectedTrackCount,
   canShareSelected,
   isLoading,
   onSelectPlaylist,
   onRefresh,
   onOpenShare,
+  onOpenIncrementalShare,
 }: PlaylistSelectorBarProps) {
   return (
     <section
@@ -44,15 +48,34 @@ export function PlaylistSelectorBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {selectedPlaylist && selectedTrackCount > 0 && (
+            <button
+              type="button"
+              disabled={!canShareSelected || isLoading}
+              onClick={onOpenIncrementalShare}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-[var(--accent-foreground)] transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>Enviar seleccionadas (QR)</span>
+              <span className="rounded-lg bg-[var(--accent-foreground)]/15 px-1.5 py-0.5 font-mono text-[11px]">
+                {selectedTrackCount}
+              </span>
+            </button>
+          )}
+
           {selectedPlaylist && (
             <button
               type="button"
               disabled={!canShareSelected || isLoading}
               onClick={onOpenShare}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-[var(--accent-foreground)] transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+              className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl px-4 text-xs font-medium transition-transform active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 ${
+                selectedTrackCount > 0
+                  ? 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]'
+                  : 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+              }`}
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
-              <span>Enviar al móvil (QR)</span>
+              <span>{selectedTrackCount > 0 ? 'Pack completo (QR)' : 'Enviar al móvil (QR)'}</span>
             </button>
           )}
 
