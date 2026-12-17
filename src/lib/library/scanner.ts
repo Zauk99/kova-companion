@@ -19,6 +19,8 @@ export interface LibraryIndexEntry {
   isrc?: string;
   title: string;
   artist: string;
+  albumArtist: string;
+  album: string;
   normalizedKey: string;
   mtimeMs: number;
   firstSeenAt: string;
@@ -51,11 +53,17 @@ function enqueueIndexOperation<T>(operation: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function normalizeTextSegment(value: string): string {
+export function normalizeLibrarySearchText(value: string): string {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeTextSegment(value: string): string {
+  return normalizeLibrarySearchText(value)
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -91,6 +99,8 @@ function isValidCachedEntry(value: unknown): value is LibraryIndexEntry {
     typeof record.fileName === 'string' &&
     typeof record.title === 'string' &&
     typeof record.artist === 'string' &&
+    typeof record.albumArtist === 'string' &&
+    typeof record.album === 'string' &&
     typeof record.normalizedKey === 'string' &&
     typeof record.mtimeMs === 'number' &&
     Number.isFinite(record.mtimeMs) &&
@@ -212,7 +222,11 @@ async function collectDownloadMp3Files(
       continue;
     }
 
-    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.mp3')) {
+    if (
+      !entry.isFile() ||
+      entry.name.startsWith('.__kova_tmp_') ||
+      !entry.name.toLowerCase().endsWith('.mp3')
+    ) {
       continue;
     }
 
@@ -263,6 +277,8 @@ async function buildEntryFromDisk(
 ): Promise<LibraryIndexEntry> {
   let title = path.basename(file.fileName, path.extname(file.fileName));
   let artist = '';
+  let albumArtist = '';
+  let album = '';
   let isrc: string | undefined;
 
   try {
@@ -271,6 +287,8 @@ async function buildEntryFromDisk(
       title = tags.title.trim();
     }
     artist = tags.artist.trim() || tags.albumArtist.trim();
+    albumArtist = tags.albumArtist.trim();
+    album = tags.album.trim();
     isrc = normalizeIsrc(tags.isrc);
   } catch {
     // Si un MP3 tiene tags corruptos o ausentes, se indexa con el nombre de archivo.
@@ -283,6 +301,8 @@ async function buildEntryFromDisk(
     isrc,
     title,
     artist,
+    albumArtist,
+    album,
     normalizedKey: normalizeTrackMatchKey(title, artist),
     mtimeMs: file.mtimeMs,
     firstSeenAt: previousFirstSeenAt ?? new Date().toISOString(),

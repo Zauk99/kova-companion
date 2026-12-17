@@ -6,6 +6,7 @@ import type { YoutubeCandidate } from '@/types/kova';
 interface YoutubeCandidateItemProps {
   candidate: YoutubeCandidate;
   expectedDurationSec?: number;
+  durationRefLabel?: string;
   isCurrent: boolean;
   isSubmitting: boolean;
   onSelect: (candidate: YoutubeCandidate) => void;
@@ -23,7 +24,8 @@ function formatDuration(seconds: number | undefined): string {
 
 function formatDeltaBadge(
   candidateSec: number | undefined,
-  expectedSec: number | undefined
+  expectedSec: number | undefined,
+  refLabel: string
 ): { label: string; toneClass: string } | null {
   if (
     candidateSec === undefined ||
@@ -38,7 +40,7 @@ function formatDeltaBadge(
   const diff = Math.round(candidateSec - expectedSec);
   const absDiff = Math.abs(diff);
   const sign = diff > 0 ? '+' : diff < 0 ? '-' : '±';
-  const label = `${sign}${absDiff}s vs CSV`;
+  const label = `${sign}${absDiff}s vs ${refLabel}`;
 
   if (absDiff <= 10) {
     return { label, toneClass: 'border-[var(--status-ok)]/35 text-[var(--status-ok)]' };
@@ -52,11 +54,16 @@ function formatDeltaBadge(
 export function YoutubeCandidateItem({
   candidate,
   expectedDurationSec,
+  durationRefLabel = 'CSV',
   isCurrent,
   isSubmitting,
   onSelect,
 }: YoutubeCandidateItemProps) {
-  const delta = formatDeltaBadge(candidate.durationSec, expectedDurationSec);
+  const delta = formatDeltaBadge(
+    candidate.durationSec,
+    expectedDurationSec,
+    durationRefLabel
+  );
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] p-3 sm:flex-row sm:items-center">

@@ -612,3 +612,135 @@ export async function updateMp3Tags(
 
   return readMp3Tags(safePath);
 }
+
+const STRING_TAG_KEYS = [
+  'title',
+  'artist',
+  'performerInfo',
+  'album',
+  'year',
+  'trackNumber',
+  'genre',
+  'partOfSet',
+  'composer',
+  'bpm',
+  'date',
+  'originalYear',
+  'publisher',
+  'copyright',
+  'subtitle',
+  'contentGroup',
+  'language',
+  'initialKey',
+  'mood',
+  'encodedBy',
+  'encodingTechnology',
+] as const;
+
+type StringTagKey = (typeof STRING_TAG_KEYS)[number];
+
+function cloneRawTagsForWrite(source: NodeID3.Tags): NodeID3.Tags {
+  const cloned: NodeID3.Tags = {};
+
+  for (const key of STRING_TAG_KEYS) {
+    const value = source[key];
+    if (typeof value === 'string' && value.length > 0) {
+      (cloned as Record<StringTagKey, string | undefined>)[key] = value;
+    }
+  }
+
+  const rawFrames = (source as { raw?: Record<string, unknown> }).raw;
+  const rawTsrc =
+    typeof rawFrames?.TSRC === 'string' && rawFrames.TSRC.trim().length > 0
+      ? rawFrames.TSRC.trim()
+      : undefined;
+  const isrcValue =
+    typeof source.ISRC === 'string' && source.ISRC.trim().length > 0
+      ? source.ISRC.trim()
+      : rawTsrc;
+  if (isrcValue) {
+    cloned.ISRC = isrcValue;
+  }
+
+  if (
+    source.comment &&
+    typeof source.comment === 'object' &&
+    typeof source.comment.text === 'string'
+  ) {
+    cloned.comment = {
+      language: source.comment.language || 'eng',
+      text: source.comment.text,
+    };
+  }
+
+  if (
+    source.unsynchronisedLyrics &&
+    typeof source.unsynchronisedLyrics === 'object' &&
+    typeof source.unsynchronisedLyrics.text === 'string'
+  ) {
+    cloned.unsynchronisedLyrics = {
+      language: source.unsynchronisedLyrics.language || 'eng',
+      text: source.unsynchronisedLyrics.text,
+    };
+  }
+
+  if (Array.isArray(source.userDefinedText) && source.userDefinedText.length > 0) {
+    cloned.userDefinedText = source.userDefinedText
+      .filter(
+        (item): item is { description: string; value: string } =>
+          typeof item?.description === 'string' && typeof item?.value === 'string'
+      )
+      .map((item) => ({ description: item.description, value: item.value }));
+  }
+
+  if (
+    source.image &&
+    typeof source.image === 'object' &&
+    Buffer.isBuffer(source.image.imageBuffer) &&
+    source.image.imageBuffer.length > 0
+  ) {
+    const detectedMime =
+      detectImageMime(source.image.imageBuffer, source.image.mime) ??
+      source.image.mime ??
+      'image/jpeg';
+
+    cloned.image = {
+      mime: detectedMime,
+      type: {
+        id: typeof source.image.type?.id === 'number' ? source.image.type.id : 3,
+        name: source.image.type?.name ?? 'front cover',
+      },
+      description:
+        typeof source.image.description === 'string' ? source.image.description : 'Cover',
+      imageBuffer: Buffer.from(source.image.imageBuffer),
+    };
+  }
+
+  return cloned;
+}
+
+/**
+ * Lee y clona en memoria el objeto completo de etiquetas ID3v2.3 de un MP3
+ * dentro de `./downloads`, incluyendo el `Buffer` exacto de la carátula `APIC` y el `ISRC`.
+ */
+export async function readRawMp3Tags(absolutePath: string): Promise<NodeID3.Tags> {
+  const safePath = resolveSafeDownloadPath(absolutePath);
+  const rawTags = await NodeID3.Promise.read(safePath);
+  return cloneRawTagsForWrite(rawTags);
+}
+
+/**
+ * Reescribe un objeto completo de etiquetas ID3v2.3 (y su carátula `Buffer`)
+ * sobre un archivo MP3 dentro de `./downloads` sin recodificar el audio.
+ */
+export async function writeRawMp3Tags(
+  absolutePath: string,
+  tags: NodeID3.Tags
+): Promise<void> {
+  const safePath = resolveSafeDownloadPath(absolutePath);
+  const payload = cloneRawTagsForWrite(tags);
+  if (Object.keys(payload).length === 0) {
+    return;
+  }
+  await NodeID3.Promise.write(payload, safePath);
+}

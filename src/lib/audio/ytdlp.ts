@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -221,22 +222,21 @@ function formatYtDlpError(stderr: string, code: number | null): string {
 }
 
 /**
- * Devuelve hasta `limit` vídeos candidatos en YouTube (`ytsearch5:...`) para una pista.
+ * Ejecuta una búsqueda `ytsearchN:<texto>` en YouTube con `yt-dlp` (`spawn`, `shell: false`)
+ * y devuelve hasta `limit` candidatos normalizados.
  */
-export async function searchYoutubeCandidates(
-  metadata: TrackMetadata,
+export async function searchYoutubeCandidatesByQuery(
+  rawQuery: string,
   settings: CompanionSettings,
   limit = 5
 ): Promise<YoutubeCandidate[]> {
   const safeLimit = Math.max(1, Math.min(10, Math.floor(limit)));
-  const primaryArtist =
-    metadata.albumArtist && metadata.albumArtist !== 'Artista desconocido'
-      ? metadata.albumArtist
-      : metadata.artist;
+  const cleanQuery = rawQuery.replace(/\s+/g, ' ').trim();
+  if (!cleanQuery) {
+    throw new Error('La búsqueda de YouTube no puede estar vacía.');
+  }
 
-  const searchQuery = `ytsearch${safeLimit}:${primaryArtist} ${metadata.title} audio`
-    .replace(/\s+/g, ' ')
-    .trim();
+  const searchQuery = `ytsearch${safeLimit}:${cleanQuery}`;
 
   const cookiesArgs = await resolveCookiesArgs(settings);
   const args = [
@@ -313,6 +313,26 @@ export async function searchYoutubeCandidates(
   }
 
   return candidates.slice(0, safeLimit);
+}
+
+/**
+ * Devuelve hasta `limit` vídeos candidatos en YouTube (`ytsearch5:...`) para una pista.
+ */
+export async function searchYoutubeCandidates(
+  metadata: TrackMetadata,
+  settings: CompanionSettings,
+  limit = 5
+): Promise<YoutubeCandidate[]> {
+  const primaryArtist =
+    metadata.albumArtist && metadata.albumArtist !== 'Artista desconocido'
+      ? metadata.albumArtist
+      : metadata.artist;
+
+  const query = `${primaryArtist} ${metadata.title} audio`
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return searchYoutubeCandidatesByQuery(query, settings, limit);
 }
 
 /**
@@ -538,5 +558,132 @@ export async function downloadTrackAsMp3(options: {
     };
   } finally {
     await cleanupTemporaryFiles(safePlaylistDir, playlistDirPath, baseFileName);
+  }
+}
+
+export interface TempMp3DownloadResult {
+  absoluteTempMp3Path: string;
+  cleanup: () => Promise<void>;
+}
+
+/**
+ * Descarga un vídeo de YouTube a un archivo MP3 temporal (320 kbps sin normalizar)
+ * dentro de la carpeta destino en `./downloads`, sin sobrescribir ningún archivo existente.
+ * El llamador debe invocar `cleanup()` en `finally`.
+ */
+export async function downloadYoutubeUrlToTempMp3(options: {
+  videoUrl: string;
+  targetDirectoryAbsolute: string;
+  settings: CompanionSettings;
+}): Promise<TempMp3DownloadResult> {
+  const { videoUrl, targetDirectoryAbsolute, settings } = options;
+
+  const safeDirPath = resolveSafeDownloadPath(targetDirectoryAbsolute);
+  const relativeDir = toRelativeDownloadPath(safeDirPath);
+  const tempBaseName = `.__kova_tmp_${crypto.randomUUID().replace(/-/g, '')}`;
+  const tempMp3Path = resolveSafeDownloadPath(safeDirPath, `${tempBaseName}.mp3`);
+  const outputTemplate = resolveSafeDownloadPath(safeDirPath, `${tempBaseName}.%(ext)s`);
+
+  await fs.mkdir(safeDirPath, { recursive: true });
+  const cookiesArgs = await resolveCookiesArgs(settings);
+
+  const cleanupAllForPrefix = async (): Promise<void> => {
+    try {
+      const entries = await fs.readdir(safeDirPath);
+      const matching = entries.filter((name) =>
+        name.toLowerCase().startsWith(`${tempBaseName.toLowerCase()}.`)
+      );
+      await Promise.all(
+        matching.map(async (name) => {
+          try {
+            const safeEntry = resolveSafeDownloadPath(safeDirPath, name);
+            await fs.unlink(safeEntry);
+          } catch {
+            // Ignorar si ya fue renombrado o eliminado.
+          }
+        })
+      );
+    } catch {
+      // Ignorar si el directorio ya no está accesible.
+    }
+  };
+
+  const args = [
+    '--no-playlist',
+    '--no-warnings',
+    '--force-overwrites',
+    '-x',
+    '--audio-format',
+    'mp3',
+    '--audio-quality',
+    '320K',
+    '-o',
+    outputTemplate,
+    ...cookiesArgs,
+    '--',
+    videoUrl,
+  ];
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let stderr = '';
+      let settled = false;
+
+      const child = spawn('yt-dlp', args, {
+        shell: false,
+        windowsHide: true,
+      });
+
+      const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill();
+        reject(new Error('Tiempo de espera agotado durante la descarga de audio.'));
+      }, DOWNLOAD_TIMEOUT_MS);
+
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk;
+      });
+
+      child.on('error', (spawnError: NodeJS.ErrnoException) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (spawnError.code === 'ENOENT') {
+          reject(new Error('No se encontró "yt-dlp" en el PATH del sistema.'));
+          return;
+        }
+        reject(new Error(`No se pudo iniciar yt-dlp: ${spawnError.message}`));
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        reject(new Error(formatYtDlpError(stderr, code)));
+      });
+    });
+
+    await cleanupTemporaryFiles(relativeDir, safeDirPath, tempBaseName);
+
+    const stat = await fs.stat(tempMp3Path).catch(() => null);
+    if (!stat || !stat.isFile()) {
+      throw new Error(
+        'No se generó el archivo MP3 temporal esperado. Comprueba que ffmpeg esté disponible.'
+      );
+    }
+
+    return {
+      absoluteTempMp3Path: tempMp3Path,
+      cleanup: cleanupAllForPrefix,
+    };
+  } catch (error) {
+    await cleanupAllForPrefix();
+    throw error;
   }
 }

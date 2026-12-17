@@ -167,7 +167,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         relativePath: relative,
         fileName: path.basename(targetPath),
         playlistName,
+        playlistFolder: playlistName,
         sizeBytes: stat.size,
+        mtimeMs: stat.mtimeMs,
         updatedAt: stat.mtime.toISOString(),
         tags: updatedTags,
       });

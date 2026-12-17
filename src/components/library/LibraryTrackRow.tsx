@@ -1,30 +1,42 @@
 'use client';
 
 import { memo } from 'react';
-import { Check, Disc3 } from 'lucide-react';
+import { Check, Disc3, Film, FolderOpen, Pause, Play } from 'lucide-react';
 import type { LibraryTrackItem } from '@/types/kova';
 
 interface LibraryTrackRowProps {
   track: LibraryTrackItem;
   isSelected: boolean;
+  isCurrentPreview: boolean;
+  isPreviewPlaying: boolean;
+  showPlaylistBadge: boolean;
   onToggleSelect: (relativePath: string) => void;
   onFocusTrack: (relativePath: string) => void;
+  onTogglePlay: (track: LibraryTrackItem) => void;
+  onOpenChangeVideo: (track: LibraryTrackItem) => void;
 }
 
 export const LibraryTrackRow = memo(function LibraryTrackRow({
   track,
   isSelected,
+  isCurrentPreview,
+  isPreviewPlaying,
+  showPlaylistBadge,
   onToggleSelect,
   onFocusTrack,
+  onTogglePlay,
+  onOpenChangeVideo,
 }: LibraryTrackRowProps) {
   const { tags } = track;
 
   return (
     <div
-      className={`queue-row-optimized flex items-center gap-2.5 rounded-2xl border p-2.5 transition-colors sm:gap-3 sm:p-3 ${
+      className={`queue-row-optimized flex items-center gap-1.5 rounded-2xl border p-2 transition-colors sm:gap-2.5 sm:p-2.5 ${
         isSelected
           ? 'border-[var(--accent)]/55 bg-[var(--bg-elevated)]'
-          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)]'
+          : isCurrentPreview
+            ? 'border-[var(--accent)]/35 bg-[var(--bg-surface-hover)]'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)]'
       }`}
     >
       {/* Casilla de selección con área táctil 44x44 */}
@@ -47,7 +59,30 @@ export const LibraryTrackRow = memo(function LibraryTrackRow({
         </span>
       </button>
 
-      {/* Zona principal clicable para seleccionar y abrir el editor */}
+      {/* Botón discreto de preescucha Play / Pause (44x44px) */}
+      <button
+        type="button"
+        onClick={() => onTogglePlay(track)}
+        aria-label={
+          isCurrentPreview && isPreviewPlaying
+            ? `Pausar ${tags.title}`
+            : `Escuchar ${tags.title}`
+        }
+        aria-pressed={isCurrentPreview && isPreviewPlaying}
+        className={`flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xl border transition-transform active:scale-95 ${
+          isCurrentPreview
+            ? 'border-[var(--accent)]/60 bg-[var(--accent)] text-[var(--accent-foreground)]'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-base)] text-[var(--text-primary)] hover:border-[var(--accent)]/40 hover:text-[var(--accent)]'
+        }`}
+      >
+        {isCurrentPreview && isPreviewPlaying ? (
+          <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+        ) : (
+          <Play className="h-4 w-4 translate-x-[1px] fill-current" aria-hidden="true" />
+        )}
+      </button>
+
+      {/* Zona principal clicable para seleccionar y abrir el editor ID3 */}
       <button
         type="button"
         onClick={() => onFocusTrack(track.relativePath)}
@@ -93,18 +128,37 @@ export const LibraryTrackRow = memo(function LibraryTrackRow({
               </>
             )}
           </p>
+
+          {showPlaylistBadge && track.playlistFolder && (
+            <span className="mt-1 inline-flex max-w-full items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+              <FolderOpen className="h-3 w-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+              <span className="truncate">{track.playlistFolder}</span>
+            </span>
+          )}
         </div>
 
-        <div className="hidden shrink-0 flex-col items-end gap-1 sm:flex">
+        <div className="hidden shrink-0 flex-col items-end gap-1 xl:flex">
           <span className="font-mono text-xs text-[var(--text-secondary)]">
             {tags.year || '----'}
           </span>
           {tags.genre && (
-            <span className="max-w-[110px] truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+            <span className="max-w-[100px] truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
               {tags.genre}
             </span>
           )}
         </div>
+      </button>
+
+      {/* Acción Cambiar vídeo (>= 44x44px) */}
+      <button
+        type="button"
+        onClick={() => onOpenChangeVideo(track)}
+        aria-label={`Cambiar vídeo de ${tags.title}`}
+        title="Cambiar vídeo de YouTube"
+        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-base)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/45 hover:text-[var(--text-primary)] sm:px-3"
+      >
+        <Film className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="hidden sm:inline">Cambiar vídeo</span>
       </button>
     </div>
   );

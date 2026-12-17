@@ -4,6 +4,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import type { LibraryPlaylistSummary, LibraryTrackItem } from '@/types/kova';
 import { readMp3Tags } from '@/lib/audio/id3';
 import {
+  type LibraryIndexEntry,
+  normalizeLibrarySearchText,
+  scanLibraryIndex,
+} from '@/lib/library/scanner';
+import {
   DOWNLOADS_ROOT,
   resolveSafeDownloadPath,
   toRelativeDownloadPath,
@@ -12,8 +17,36 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const TAG_READ_CONCURRENCY = 6;
+
 function isMp3FileName(fileName: string): boolean {
-  return fileName.toLowerCase().endsWith('.mp3');
+  return (
+    !fileName.startsWith('.__kova_tmp_') &&
+    fileName.toLowerCase().endsWith('.mp3')
+  );
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Math.min(limit, items.length);
+
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (cursor < items.length) {
+        const index = cursor;
+        cursor += 1;
+        results[index] = await worker(items[index]);
+      }
+    })
+  );
+
+  return results;
 }
 
 async function listPlaylistFolders(): Promise<LibraryPlaylistSummary[]> {
@@ -73,28 +106,117 @@ async function readPlaylistTracks(playlistName: string): Promise<LibraryTrackIte
       a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' })
     );
 
-  const items: LibraryTrackItem[] = [];
-  for (const file of mp3Files) {
+  return mapWithConcurrency(mp3Files, TAG_READ_CONCURRENCY, async (file) => {
     const filePath = resolveSafeDownloadPath(playlistName, file.name);
     const stat = await fs.stat(filePath);
     const tags = await readMp3Tags(filePath);
 
-    items.push({
+    return {
       relativePath: toRelativeDownloadPath(filePath),
       fileName: path.basename(filePath),
       playlistName,
+      playlistFolder: playlistName,
       sizeBytes: stat.size,
+      mtimeMs: stat.mtimeMs,
       updatedAt: stat.mtime.toISOString(),
       tags,
-    });
+    };
+  });
+}
+
+function matchesGlobalQuery(entry: LibraryIndexEntry, tokens: string[]): boolean {
+  const haystack = normalizeLibrarySearchText(
+    `${entry.title} ${entry.artist} ${entry.albumArtist} ${entry.album} ${entry.fileName}`
+  );
+  return tokens.every((token) => haystack.includes(token));
+}
+
+async function searchAllPlaylistTracks(rawQuery: string): Promise<LibraryTrackItem[]> {
+  const normalized = normalizeLibrarySearchText(rawQuery);
+  if (!normalized) {
+    return [];
   }
 
-  return items;
+  const tokens = normalized.split(' ').filter(Boolean);
+  const index = await scanLibraryIndex();
+
+  const matchingEntries = Object.values(index.entries)
+    .filter((entry) => matchesGlobalQuery(entry, tokens))
+    .sort((a, b) => {
+      const titleA = normalizeLibrarySearchText(a.title);
+      const titleB = normalizeLibrarySearchText(b.title);
+      const aStarts = titleA.startsWith(normalized) ? 0 : 1;
+      const bStarts = titleB.startsWith(normalized) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+
+      const folderCmp = a.playlistFolder.localeCompare(b.playlistFolder, 'es', {
+        sensitivity: 'base',
+      });
+      if (folderCmp !== 0) return folderCmp;
+
+      return a.fileName.localeCompare(b.fileName, 'es', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+
+  const resolved = await mapWithConcurrency(
+    matchingEntries,
+    TAG_READ_CONCURRENCY,
+    async (entry): Promise<LibraryTrackItem | null> => {
+      try {
+        const safePath = resolveSafeDownloadPath(entry.relativePath);
+        if (!safePath.toLowerCase().endsWith('.mp3')) {
+          return null;
+        }
+        const stat = await fs.stat(safePath);
+        if (!stat.isFile()) {
+          return null;
+        }
+        const tags = await readMp3Tags(safePath);
+        const relativePath = toRelativeDownloadPath(safePath);
+        const playlistFolder = entry.playlistFolder || relativePath.split('/')[0] || '';
+
+        return {
+          relativePath,
+          fileName: path.basename(safePath),
+          playlistName: playlistFolder,
+          playlistFolder,
+          sizeBytes: stat.size,
+          mtimeMs: stat.mtimeMs,
+          updatedAt: stat.mtime.toISOString(),
+          tags,
+        };
+      } catch {
+        return null;
+      }
+    }
+  );
+
+  return resolved.filter((item): item is LibraryTrackItem => item !== null);
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const playlists = await listPlaylistFolders();
+    const rawQuery = request.nextUrl.searchParams.get('q')?.trim() ?? '';
+
+    if (rawQuery.length > 0) {
+      const tracks = await searchAllPlaylistTracks(rawQuery);
+      return NextResponse.json(
+        {
+          playlists,
+          selectedPlaylist: null,
+          query: rawQuery,
+          tracks,
+        },
+        {
+          status: 200,
+          headers: { 'Cache-Control': 'no-store' },
+        }
+      );
+    }
+
     const requestedPlaylist = request.nextUrl.searchParams.get('playlist')?.trim();
 
     if (!requestedPlaylist) {

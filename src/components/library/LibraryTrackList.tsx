@@ -6,22 +6,34 @@ import { LibraryTrackRow } from '@/components/library/LibraryTrackRow';
 
 interface LibraryTrackListProps {
   playlistName: string | null;
+  searchQuery: string;
+  isSearchMode: boolean;
   tracks: LibraryTrackItem[];
   selectedPaths: Set<string>;
+  playingPath: string | null;
+  isAudioPlaying: boolean;
   isLoading: boolean;
   onToggleTrack: (relativePath: string) => void;
   onFocusTrack: (relativePath: string) => void;
+  onTogglePlay: (track: LibraryTrackItem) => void;
+  onOpenChangeVideo: (track: LibraryTrackItem) => void;
   onToggleSelectAll: () => void;
   onOpenMobileEditor: () => void;
 }
 
 export function LibraryTrackList({
   playlistName,
+  searchQuery,
+  isSearchMode,
   tracks,
   selectedPaths,
+  playingPath,
+  isAudioPlaying,
   isLoading,
   onToggleTrack,
   onFocusTrack,
+  onTogglePlay,
+  onOpenChangeVideo,
   onToggleSelectAll,
   onOpenMobileEditor,
 }: LibraryTrackListProps) {
@@ -29,7 +41,7 @@ export function LibraryTrackList({
   const allSelected = tracks.length > 0 && selectedCount === tracks.length;
   const someSelected = selectedCount > 0 && selectedCount < tracks.length;
 
-  if (!playlistName) {
+  if (!isSearchMode && !playlistName) {
     return null;
   }
 
@@ -73,25 +85,40 @@ export function LibraryTrackList({
             className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--accent-foreground)] transition-opacity hover:opacity-90 lg:hidden"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>
-              Editar ({selectedCount})
-            </span>
+            <span>Editar ({selectedCount})</span>
           </button>
         )}
       </div>
 
       <h2 id="library-tracks-heading" className="sr-only">
-        Canciones de {playlistName}
+        {isSearchMode
+          ? `Resultados de búsqueda para ${searchQuery}`
+          : `Canciones de ${playlistName ?? ''}`}
       </h2>
 
       {isLoading ? (
         <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-12 text-xs text-[var(--text-secondary)]">
           <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" aria-hidden="true" />
-          <span>Leyendo etiquetas ID3v2.3 de {playlistName}…</span>
+          <span>
+            {isSearchMode
+              ? `Buscando «${searchQuery}» en todas las playlists…`
+              : `Leyendo etiquetas ID3v2.3 de ${playlistName ?? ''}…`}
+          </span>
         </div>
       ) : tracks.length === 0 ? (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center text-xs text-[var(--text-secondary)]">
-          Esta carpeta no contiene archivos <span className="font-mono text-[var(--text-primary)]">.mp3</span> todavía.
+          {isSearchMode ? (
+            <>
+              No se encontraron pistas que coincidan con{' '}
+              <span className="font-medium text-[var(--text-primary)]">«{searchQuery}»</span>{' '}
+              en ninguna playlist.
+            </>
+          ) : (
+            <>
+              Esta carpeta no contiene archivos{' '}
+              <span className="font-mono text-[var(--text-primary)]">.mp3</span> todavía.
+            </>
+          )}
         </div>
       ) : (
         <div className="space-y-2 [touch-action:pan-y]">
@@ -100,8 +127,13 @@ export function LibraryTrackList({
               key={track.relativePath}
               track={track}
               isSelected={selectedPaths.has(track.relativePath)}
+              isCurrentPreview={playingPath === track.relativePath}
+              isPreviewPlaying={playingPath === track.relativePath && isAudioPlaying}
+              showPlaylistBadge={isSearchMode}
               onToggleSelect={onToggleTrack}
               onFocusTrack={onFocusTrack}
+              onTogglePlay={onTogglePlay}
+              onOpenChangeVideo={onOpenChangeVideo}
             />
           ))}
         </div>

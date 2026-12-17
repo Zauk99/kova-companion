@@ -1,7 +1,7 @@
 'use client';
 
 import { type FormEvent, useState } from 'react';
-import { Loader2, Save, Tag, X } from 'lucide-react';
+import { Film, Loader2, Save, Tag, X } from 'lucide-react';
 import type { LibraryTagsUpdateRequest, LibraryTrackItem } from '@/types/kova';
 import { CoverEditorSection } from '@/components/library/CoverEditorSection';
 import {
@@ -13,6 +13,7 @@ import {
 interface TagEditorPanelProps {
   selectedTracks: LibraryTrackItem[];
   onSaved: (updatedTracks: LibraryTrackItem[]) => void;
+  onOpenChangeVideo?: (track: LibraryTrackItem) => void;
   onCloseMobile?: () => void;
 }
 
@@ -48,6 +49,7 @@ function createInitialValues(tracks: LibraryTrackItem[]): TagFormValues {
 export function TagEditorPanel({
   selectedTracks,
   onSaved,
+  onOpenChangeVideo,
   onCloseMobile,
 }: TagEditorPanelProps) {
   const isBatchMode = selectedTracks.length > 1;
@@ -233,6 +235,18 @@ export function TagEditorPanel({
               : 'Guardar etiquetas ID3'}
         </span>
       </button>
+
+      {singleTrack && onOpenChangeVideo && (
+        <button
+          type="button"
+          disabled={isSaving}
+          onClick={() => onOpenChangeVideo(singleTrack)}
+          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/50 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50"
+        >
+          <Film className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+          <span>Cambiar vídeo de YouTube (conservar tags)</span>
+        </button>
+      )}
     </form>
   );
 }

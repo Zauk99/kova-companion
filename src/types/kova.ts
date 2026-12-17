@@ -130,9 +130,28 @@ export interface LibraryTrackItem {
   relativePath: string;
   fileName: string;
   playlistName: string;
+  playlistFolder: string;
   sizeBytes: number;
+  mtimeMs: number;
   updatedAt: string;
   tags: Mp3TagData;
+}
+
+export interface LibraryAlternativesResponse {
+  relativePath: string;
+  query: string;
+  defaultQuery: string;
+  currentDurationSec: number;
+  candidates: YoutubeCandidate[];
+}
+
+export interface LibraryReplaceAudioResponse {
+  ok: true;
+  relativePath: string;
+  mtimeMs: number;
+  updatedAt: string;
+  sizeBytes: number;
+  durationSec: number;
 }
 
 export interface DeezerCoverSuggestion {

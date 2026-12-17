@@ -6,12 +6,14 @@ import { Link2, Loader2 } from 'lucide-react';
 interface ManualYoutubeUrlFormProps {
   disabled: boolean;
   isSubmitting: boolean;
+  submitLabel?: string;
   onSubmitUrl: (url: string) => void;
 }
 
 export function ManualYoutubeUrlForm({
   disabled,
   isSubmitting,
+  submitLabel = 'Re-descargar y etiquetar',
   onSubmitUrl,
 }: ManualYoutubeUrlFormProps) {
   const [url, setUrl] = useState('');
@@ -59,7 +61,7 @@ export function ManualYoutubeUrlForm({
           {isSubmitting ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           ) : null}
-          <span>Re-descargar y etiquetar</span>
+          <span>{submitLabel}</span>
         </button>
       </div>
     </form>
